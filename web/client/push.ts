@@ -1,4 +1,5 @@
 let worker: Promise<ServiceWorkerRegistration> | undefined;
+const windowPushManager = () => (window as Window & { pushManager?: PushManager }).pushManager;
 
 export function pushWorker() {
   worker ??= navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).then(() => navigator.serviceWorker.ready).catch(error => {
@@ -9,15 +10,22 @@ export function pushWorker() {
 }
 
 export function pushSupported() {
-  return window.isSecureContext && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  return window.isSecureContext && (Boolean(windowPushManager()) ||
+    ("serviceWorker" in navigator && "PushManager" in window && "Notification" in window));
 }
 
 if (window.isSecureContext && "serviceWorker" in navigator) void pushWorker().catch(() => {});
 
 export async function currentSubscription() {
   if (!pushSupported()) return null;
+  const manager = windowPushManager();
+  if (manager) return manager.getSubscription();
   const registration = await navigator.serviceWorker.getRegistration();
   return registration?.pushManager ? registration.pushManager.getSubscription() : null;
+}
+
+export async function browserPushManager(): Promise<PushManager> {
+  return windowPushManager() ?? (await pushWorker()).pushManager;
 }
 
 export async function pushAction<T>(action: string, params: Record<string, unknown> = {}): Promise<T> {

@@ -132,7 +132,7 @@ export class ChatPush {
     if (input.action === "status") return { publicKey: this.keys.publicKey, subscribed: device?.scope === scope };
     if (input.action === "subscribe") {
       const subscription = readSubscription(input.subscription);
-      if (!subscription) throw new LoginError("Chrome에서 이 기기의 알림 구독을 확인해 주세요.", 400);
+      if (!subscription) throw new LoginError("이 기기의 웹 푸시 구독 정보를 확인해 주세요.", 400);
       const key = hash(subscription.endpoint);
       const prior = this.state.devices[key];
       const devices = Object.fromEntries(Object.entries(this.state.devices).filter(([, item]) => item.scope === scope));
