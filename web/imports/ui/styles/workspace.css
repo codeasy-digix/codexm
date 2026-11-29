@@ -108,6 +108,16 @@ button:hover { background: var(--hover); }
 }
 .turn-details, .markdown blockquote { border-color: var(--line); }
 .markdown pre, .tool-item pre, .approval pre, .markdown :not(pre) > code { background: var(--surface); }
+.tool-item-body { display: grid; gap: 8px; min-width: 0; padding: 0 12px 10px; }
+.tool-item-body p { margin: 0; }
+.tool-item-body pre { min-width: 0; border: 1px solid var(--line); border-radius: 7px; margin: 0; }
+.tool-command { font-weight: 600; }
+.tool-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-item > summary small, .tool-exit-code, .tool-files small, .tool-raw { color: var(--muted); }
+.tool-raw > summary { padding: 2px 0; }
+.tool-files > * { padding: 5px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.tool-files summary { padding: 0 0 4px; }
+.tool-files small { margin-left: 8px; }
 :root[data-theme="dark"] .approval { background: #322e20; border-color: #645633; }
 :root[data-theme="dark"] :is(.error-banner, .inline-error) { color: var(--danger); background: #352526; }
 :root[data-theme="dark"] .notice-banner { color: var(--accent); background: var(--tint); }

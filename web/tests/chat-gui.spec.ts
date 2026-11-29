@@ -721,21 +721,6 @@ test("header model controls and editable keyboard combinations", async ({ page }
   await expect(keys(1)).toHaveValue("⌘+⇧+1");
 });
 
-test("long command output is fetched only when its nested accordion opens",async({page})=>{
-  await authenticate(page);
-  await page.evaluate(()=>{const m=(window as any).Meteor,apply=m.apply;(window as any).__calls=[];m.apply=function(...args:any[]){if(args[0]==="codexm.call")(window as any).__calls.push(args[1][0]);return apply.apply(this,args);};});
-  await page.getByRole("link",{name:/긴 명령 출력 검증/}).click();
-  await expect(page.locator(".turn")).toHaveCount(1);
-  expect(await page.evaluate(()=>(window as any).__calls.filter((m:string)=>m==="web.items"||m==="web.item").length)).toBe(0);
-  await page.locator(".turn-details summary").click();
-  const command=page.locator(".tool-item").filter({has:page.locator("summary",{hasText:"printf"})});
-  await expect(command).toHaveCount(1);
-  expect(await page.evaluate(()=>(window as any).__calls.filter((m:string)=>m==="web.item").length)).toBe(0);
-  await command.locator("summary").click();
-  await expect.poll(async()=>((await command.locator("pre").textContent())||"").length).toBeGreaterThan(40000);
-  expect(await page.evaluate(()=>(window as any).__calls.filter((m:string)=>m==="web.item").length)).toBe(1);
-});
-
 test("pin, project move, archive, restore and confirmed permanent delete",async({page})=>{
   await authenticate(page);
   await page.getByRole("button",{name:"새 채팅",exact:true}).click();

@@ -9,6 +9,75 @@ const url = process.env.CODEXM_WEB_TEST_URL;
 test.skip(!fixture || !binary || !url || process.env.CODEXM_WEB_TEST_MODE !== "web-only",
   "requires the isolated web-only app and official runtime");
 
+test("work details show commands, diffs, and tool results while loading long output on demand", async ({ page }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
+    stdio: "pipe", env: { ...process.env, HOME: config.home },
+  });
+  await page.goto(url!);
+  await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
+  await page.getByRole("button", { name: "연결", exact: true }).click();
+  const fixtureChat = page.getByRole("link", { name: /긴 명령 출력 검증/ });
+  await expect(fixtureChat).toBeVisible();
+  await page.evaluate(() => {
+    const meteor = (window as any).Meteor;
+    const apply = meteor.apply;
+    const calls: string[] = (window as any).__workCalls = [];
+    const items = [
+      { id: "fixture-file", type: "fileChange", status: "completed", changes: [
+        { path: "src/settings.ts", kind: { type: "update" }, diff: "-old value\n+new value" },
+      ] },
+      { id: "fixture-mcp", type: "mcpToolCall", server: "fixture", tool: "read_file", status: "completed",
+        arguments: { path: "FIXTURE_RAW_ARGUMENT" }, result: { content: [{ type: "text", text: "Read <em>literal text</em>" }] } },
+      { id: "fixture-dynamic", type: "dynamicToolCall", tool: "check_result", status: "completed",
+        contentItems: [{ type: "inputText", text: "Dynamic result" }] },
+    ];
+    meteor.apply = function (method: string, args: any[], options: any, callback: any) {
+      if (method === "codexm.call") {
+        calls.push(args[0]);
+        if (args[0] === "web.items") {
+          return apply.call(this, method, args, options, (error: any, result: any) => callback(error, error ? result : {
+            ...result, data: [...result.data, ...items.map(item => ({ item }))],
+          }));
+        }
+      }
+      return apply.call(this, method, args, options, callback);
+    };
+  });
+  const called = (method: string) => page.evaluate(name => (window as any).__workCalls.filter((call: string) => call === name).length, method);
+  await fixtureChat.click();
+  await expect(page.locator(".turn")).toHaveCount(1);
+  expect(await called("web.items")).toBe(0);
+  const detail = page.locator(".turn-details");
+  await detail.locator(":scope > summary").click();
+  const command = detail.locator(".tool-item").filter({ hasText: "printf" });
+  await expect(command).toHaveCount(1);
+  expect(await called("web.item")).toBe(0);
+  await command.locator(":scope > summary").click();
+  await expect(command.getByLabel("실행 명령")).toContainText("printf");
+  await expect.poll(async () => (await command.getByLabel("실행 출력").textContent())?.length || 0).toBeGreaterThan(40000);
+  await expect(command.getByText("종료 코드 0", { exact: true })).toBeVisible();
+  expect(await called("web.item")).toBe(1);
+
+  const changes = detail.locator(".tool-item").filter({ hasText: "파일 변경" });
+  await changes.locator(":scope > summary").click();
+  await expect(changes.getByLabel("파일 변경 내용")).toBeHidden();
+  await changes.getByText("src/settings.ts", { exact: true }).click();
+  await expect(changes.getByLabel("파일 변경 내용")).toContainText("+new value");
+
+  const mcp = detail.locator(".tool-item").filter({ hasText: "fixture · read_file" });
+  await mcp.locator(":scope > summary").click();
+  await expect(mcp.getByLabel("도구 출력")).toHaveText("Read <em>literal text</em>");
+  await expect(mcp.getByLabel("도구 출력").locator("em")).toHaveCount(0);
+  await expect(mcp.getByText("FIXTURE_RAW_ARGUMENT", { exact: false })).toHaveCount(0);
+  await mcp.getByText("원본 JSON", { exact: true }).click();
+  await expect(mcp.getByText("FIXTURE_RAW_ARGUMENT", { exact: false })).toBeVisible();
+
+  const dynamic = detail.locator(".tool-item").filter({ hasText: "check_result" });
+  await dynamic.locator(":scope > summary").click();
+  await expect(dynamic.getByLabel("도구 출력")).toHaveText("Dynamic result");
+});
+
 test("the composer keeps uploaded files across reload and submits them to the official runtime", async ({ page }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {

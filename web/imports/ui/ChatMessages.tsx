@@ -3,8 +3,9 @@ import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import type { Link, Parent, Root, RootContent, Text } from "mdast";
 import remarkGfm from "remark-gfm";
 import { call } from "../../client/data";
-import { artifactURL, type ChatArtifact, type ChatItem, type ChatTurn, type RelayedInput } from "../contracts/web";
+import { artifactURL, type ChatArtifact, type ChatTurn, type RelayedInput } from "../contracts/web";
 import { FileLink } from "./ChatFiles";
+import { ChatWorkItem, type WorkItemEntry } from "./ChatWorkItem";
 
 const markdownComponents: Components = {
   table({ node: _node, ...props }) {
@@ -22,46 +23,21 @@ export function inputText(content?: Array<{type: string; text?: string}>) {
     ["audio", "localAudio", "file", "localFile", "video", "localVideo"].includes(part.type) ? "[파일 첨부]" : "")).filter(Boolean).join("\n");
 }
 
-function detailTitle(item: ChatItem) {
-  if (item.type === "commandExecution") return String(item.command || "명령 실행").split("\n")[0].slice(0,100);
-  if (item.type === "mcpToolCall") return `${item.server || "도구"} · ${item.tool || "호출"}`;
-  if (item.type === "fileChange") return "파일 변경";
-  if (item.type === "reasoning") return "검토 과정";
-  if (item.type === "agentMessage") return "진행 안내";
-  return item.type;
-}
-
-type ItemEntry = { item: ChatItem; outputDeferred?: boolean };
-function ToolItem({entry,thread,turn,account}:{entry:ItemEntry;thread:string;turn:string;account:string}) {
-  const [full,setFull]=useState<ChatItem>(),[loading,setLoading]=useState(false),[error,setError]=useState("");
-  const item=full||entry.item;
-  async function expand(open:boolean) {
-    if (!open || !entry.outputDeferred || full || loading) return;
-    setLoading(true);setError("");
-    try {const reply=await call<{data:ItemEntry[]}>("web.item",{thread_id:thread,turn_id:turn,item_id:item.id,account});setFull(reply.data[0]?.item);}
-    catch(e){setError((e as Error).message);}finally{setLoading(false);}
-  }
-  const output = item.type === "agentMessage" ? item.text : item.aggregatedOutput;
-  return <details className="tool-item" onToggle={e=>void expand(e.currentTarget.open)}>
-    <summary><span>{detailTitle(item)}</span><small>{String(item.status||"")}</small></summary>
-    {loading?<p className="muted" role="status">출력을 불러오는 중…</p>:error?<p role="alert">{error}</p>:typeof output==="string"?<pre>{output}</pre>:<pre>{JSON.stringify(item,null,2)}</pre>}
-  </details>;
-}
-
 function TurnDetails({thread,turn,account,external,current}:{thread:string;turn:ChatTurn;account:string;external?:boolean;current:boolean}) {
-  const [entries,setEntries]=useState<ItemEntry[]>([]),[cursor,setCursor]=useState<string|null>(),[started,setStarted]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState("");
+  const [entries,setEntries]=useState<WorkItemEntry[]>([]),[cursor,setCursor]=useState<string|null>(),[started,setStarted]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState("");
   async function load(next?:string|null) {
     if (loading) return;setLoading(true);setError("");
-    try {const page=await call<{data:ItemEntry[];nextCursor?:string|null}>("web.items",{thread_id:thread,turn_id:turn.id,account,...(next?{cursor:next}:{})});setEntries(old=>next?[...old,...page.data]:page.data);setCursor(page.nextCursor);setStarted(true);}
+    try {const page=await call<{data:WorkItemEntry[];nextCursor?:string|null}>("web.items",{thread_id:thread,turn_id:turn.id,account,...(next?{cursor:next}:{})});setEntries(old=>next?[...old,...page.data]:page.data);setCursor(page.nextCursor);setStarted(true);}
     catch(e){setError((e as Error).message);}finally{setLoading(false);}
   }
   const displayed = new Set(turn.items.filter(item => item.type === "agentMessage" && item.text).map(item => item.id));
   const details = entries.filter(({item}) => item.type !== "userMessage" &&
+    (item.type !== "reasoning" || (Array.isArray(item.summary) && item.summary.some(part => typeof part === "string" && part.trim()))) &&
     (item.type !== "agentMessage" || (item.phase === "commentary" && !displayed.has(item.id))));
   return <details className="turn-details" onToggle={e=>{if(e.currentTarget.open&&!started&&!loading)void load();}}>
     <summary>작업 과정 <span>{current||turn.status==="inProgress"?"진행 중":turn.status==="interrupted"?(external?"원래 창에서 상태 확인":"중단됨"):"보기"}</span></summary>
     {error&&<p role="alert">{error}</p>}
-    {details.map((entry,i)=><ToolItem key={`${entry.item.id}-${i}`} entry={entry} thread={thread} turn={turn.id} account={account}/>)}
+    {details.map((entry,i)=><ChatWorkItem key={`${entry.item.id}-${i}`} entry={entry} thread={thread} turn={turn.id} account={account}/>)}
     {started&&!details.length&&!loading&&<p className="muted">별도 작업 과정이 없습니다.</p>}
     {loading&&<p role="status">작업 과정을 불러오는 중…</p>}
     {cursor&&<button className="text-button" onClick={()=>void load(cursor)} disabled={loading}>과정 더 보기</button>}
