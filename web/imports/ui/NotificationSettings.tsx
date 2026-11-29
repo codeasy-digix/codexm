@@ -1,7 +1,17 @@
 import React, { useEffect, useState } from "react";
-import { applicationKey, pushAction, pushSupported, pushWorker } from "../../client/push";
+import { applicationKey, browserPushManager, pushAction, pushSupported } from "../../client/push";
 
-type Status = { registration: ServiceWorkerRegistration; publicKey: string; subscription: PushSubscription | null; subscribed: boolean };
+type Status = { manager: PushManager; publicKey: string; subscription: PushSubscription | null; subscribed: boolean };
+
+function subscriptionError(reason: unknown, homeScreen: boolean) {
+  const error = reason instanceof DOMException || reason instanceof Error ? reason : null;
+  if (error?.name === "NotAllowedError") {
+    return homeScreen
+      ? "기기가 푸시 구독을 거부했습니다 (NotAllowedError). CodexM을 완전히 종료한 뒤 홈 화면에서 다시 열어 주세요."
+      : "브라우저가 푸시 구독을 거부했습니다 (NotAllowedError). 이 사이트의 알림 권한을 확인해 주세요.";
+  }
+  return error ? `기기 푸시 구독 실패 (${error.name}) · ${error.message}` : "기기의 푸시 구독을 만들 수 없습니다.";
+}
 
 export function NotificationSettings({ thread }: { thread?: string }) {
   const [status, setStatus] = useState<Status>();
@@ -16,10 +26,10 @@ export function NotificationSettings({ thread }: { thread?: string }) {
     let closed = false;
     void (async () => {
       try {
-        const registration = await pushWorker();
-        const subscription = await registration.pushManager.getSubscription();
+        const manager = await browserPushManager();
+        const subscription = await manager.getSubscription();
         const server = await pushAction<{ publicKey: string; subscribed: boolean }>("status", { endpoint: subscription?.endpoint });
-        if (!closed) setStatus({ registration, subscription, ...server });
+        if (!closed) setStatus({ manager, subscription, ...server });
       } catch (reason) {
         if (!closed) setError((reason as Error).message);
       }
@@ -35,9 +45,17 @@ export function NotificationSettings({ thread }: { thread?: string }) {
     try {
       if (action === "enable") {
         // Start the browser permission flow directly from the user gesture.
-        const subscription = status.subscription ?? await status.registration.pushManager.subscribe({
-          userVisibleOnly: true, applicationServerKey: applicationKey(status.publicKey),
-        });
+        let subscription = status.subscription;
+        if (!subscription) {
+          try {
+            subscription = await status.manager.subscribe({
+              userVisibleOnly: true, applicationServerKey: applicationKey(status.publicKey),
+            });
+          } catch (reason) {
+            setError(subscriptionError(reason, Boolean(standalone)));
+            return;
+          }
+        }
         setStatus({ ...status, subscription });
         await pushAction("subscribe", { subscription: subscription.toJSON() });
         setStatus({ ...status, subscription, subscribed: true });
@@ -52,13 +70,14 @@ export function NotificationSettings({ thread }: { thread?: string }) {
         setNotice("테스트 알림을 보냈습니다.");
       }
     } catch (reason) {
-      setError(Notification.permission === "denied" ? "이 기기의 브라우저 설정에서 CodexM 알림을 허용해 주세요." : (reason as Error).message);
+      const message = reason instanceof Error ? reason.message : "알림 요청을 처리하지 못했습니다.";
+      setError(action === "enable" ? `CodexM 서버 등록 실패 · ${message}` : message);
     } finally { setBusy(false); }
   }
 
   return <div className="dialog-form">
     <p>채팅 작업이 끝나면 이 기기로 알림을 보냅니다. 알림을 누르면 해당 채팅이 열립니다.</p>
-    {!standalone && <p className="muted">Chrome 메뉴에서 앱을 설치하거나 홈 화면에 추가할 수 있습니다. iPhone이나 iPad에서는 홈 화면의 CodexM을 열어 알림을 켜세요.</p>}
+    {!standalone && <p className="muted">iPhone이나 iPad에서는 홈 화면에 추가한 CodexM을 열어 알림을 켜세요.</p>}
     {!supported && standalone && <p className="muted">이 브라우저에서 웹 푸시 알림을 사용할 수 없습니다.</p>}
     {supported && !status && !error && <p role="status">알림 설정을 읽고 있습니다…</p>}
     {error && <p className="inline-error" role="alert">{error}</p>}
