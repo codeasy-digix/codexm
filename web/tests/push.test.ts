@@ -83,12 +83,59 @@ test("background completion alerts use private stable keys, routing and durable 
   assert.equal(received[1].notification.body, "누르면 이 채팅이 열립니다.");
   service.logout("renewed-session", chrome);
   assert.equal((await service.action("browser", { action: "status", endpoint: chrome })).subscribed, false);
+  assert.deepEqual(await service.action("browser", { action: "restore", subscription: subscription() }), { subscribed: false });
   await service.action("new-device", { action: "subscribe", subscription: subscription() });
+  const beforeScopeChange = readFileSync(join(dir, "push-devices.json"), "utf8");
   scope = "changed-password";
   now += 1_000;
   completions.push({ thread, turn: "00000000-0000-4000-8000-000000000004", at: now });
   await service.poll();
   assert.equal(received.length, 2, "changing the credential revokes earlier devices");
+  assert.equal(readFileSync(join(dir, "push-devices.json"), "utf8"), beforeScopeChange,
+    "a different origin or credential scope must not erase the previous device");
+  scope = "fixture-credential";
+  assert.equal((await make().action("new-device", { action: "status", endpoint: chrome })).subscribed, true);
+});
+
+test("existing browser enrollment repairs missing registration and expires only after a permanent provider rejection", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "codexm-push-recovery-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const keyFile = join(dir, "push-vapid.json");
+  const state = join(dir, "push-devices.json");
+  const apple = "https://web.push.apple.com/synthetic-recovery";
+  const saved = subscription(apple);
+  let now = Date.now(), providerStatus = 503;
+  const start = () => new ChatPush(dir, origin, () => "fixture-scope", async () => [],
+    async () => { throw Object.assign(new Error("fixture rejection"), { statusCode: providerStatus }); }, () => now);
+  let service = start();
+  const initial = await service.action("browser", { action: "status" });
+  const keys = readFileSync(keyFile);
+  await service.action("browser", { action: "subscribe", subscription: saved });
+  rmSync(state);
+  service = start();
+  assert.equal((await service.action("browser", { action: "status", endpoint: apple })).subscribed, false);
+  assert.deepEqual(await service.action("browser", { action: "restore", subscription: saved, applicationServerKey: initial.publicKey }), { subscribed: true });
+  const restored = readFileSync(state);
+  assert.deepEqual(await service.action("browser", { action: "restore", subscription: saved }), { subscribed: true });
+  assert.deepEqual(readFileSync(state), restored);
+  assert.deepEqual(readFileSync(keyFile), keys);
+  assert.deepEqual(await service.action("browser", { action: "restore", subscription: saved,
+    applicationServerKey: subscription().keys.p256dh }), { subscribed: false, expired: true });
+  await assert.rejects(service.action("browser", { action: "test", endpoint: apple }), { status: 503 });
+  assert.equal((await service.action("browser", { action: "status", endpoint: apple })).subscribed, true);
+
+  providerStatus = 410;
+  now += 11_000;
+  await assert.rejects(service.action("browser", { action: "test", endpoint: apple }), { status: 410 });
+  service = start();
+  assert.equal((await service.action("browser", { action: "status", endpoint: apple })).expired, true);
+  assert.deepEqual(await service.action("browser", { action: "restore", subscription: saved }), { subscribed: false, expired: true });
+  const renewed = subscription(apple + "-renewed");
+  await service.action("browser", { action: "subscribe", subscription: renewed });
+  const beforeKeyLoss = readFileSync(state);
+  rmSync(keyFile);
+  assert.throws(start, /VAPID keys are missing/);
+  assert.deepEqual(readFileSync(state), beforeKeyLoss);
 });
 
 test("installed worker displays an alert and opens the selected chat", async () => {

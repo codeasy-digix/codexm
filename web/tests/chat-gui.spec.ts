@@ -275,51 +275,6 @@ test("mobile PWA loads icons and registers completion alerts for this browser", 
   await newPage.close();
 });
 
-test("WebKit direct push shows the failing stage and retries server registration", async ({ page }) => {
-  const keys = createECDH("prime256v1");
-  keys.generateKeys();
-  const device = {
-    endpoint: "https://web.push.apple.com/synthetic-direct-push",
-    keys: { p256dh: keys.getPublicKey().toString("base64url"), auth: randomBytes(16).toString("base64url") },
-  };
-  let registrationAttempts = 0;
-  await page.addInitScript(device => {
-    Object.defineProperty(navigator, "standalone", { value: true, configurable: true });
-    Object.defineProperty(Notification, "permission", { get: () => "denied", configurable: true });
-    let attempts = 0;
-    Object.defineProperty(window, "pushManager", {
-      configurable: true,
-      value: {
-        getSubscription: async () => null,
-        subscribe: async (options: PushSubscriptionOptionsInit) => {
-          if (!navigator.userActivation.isActive || !options.userVisibleOnly) throw new Error("missing click");
-          if (++attempts === 1) throw new DOMException("device rejected request", "NotAllowedError");
-          return { endpoint: device.endpoint, toJSON: () => device };
-        },
-      },
-    });
-    PushManager.prototype.subscribe = async () => { throw new Error("service worker used"); };
-  }, device);
-  await page.route("**/auth/push", async route => {
-    if (route.request().postDataJSON()?.action !== "subscribe" || ++registrationAttempts > 1) return route.continue();
-    await route.fulfill({ status: 503, json: { error: "일시적인 등록 실패" } });
-  });
-  await authenticate(page);
-  await menu(page);
-  await page.getByRole("button", { name: "설정", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "설정", exact: true });
-  await dialog.getByRole("button", { name: "알림", exact: true }).click();
-  const enable = dialog.getByRole("button", { name: "이 기기에서 알림 켜기" });
-  await enable.click();
-  await expect(dialog.getByRole("alert")).toContainText("NotAllowedError");
-  expect(registrationAttempts).toBe(0);
-  await enable.click();
-  await expect(dialog.getByRole("alert")).toHaveText("CodexM 서버 등록 실패 · 일시적인 등록 실패");
-  await enable.click();
-  await expect(dialog.getByRole("status")).toHaveText("이 기기에서 완료 알림을 받습니다.");
-  expect(registrationAttempts).toBe(2);
-});
-
 test("recent-only history, anchored upward pagination, safe Markdown and lazy details",async({page})=>{
   await authenticate(page);
   await page.evaluate(()=>{

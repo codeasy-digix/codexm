@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
+import { createECDH, randomBytes } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -8,6 +9,85 @@ const binary = process.env.CODEXM_CHAT_GUI_BINARY;
 const url = process.env.CODEXM_WEB_TEST_URL;
 test.skip(!fixture || !binary || !url || process.env.CODEXM_WEB_TEST_MODE !== "web-only",
   "requires the isolated web-only app and official runtime");
+
+test("installed web push recovers an existing enrollment and handles proxy errors and expiration", async ({ page }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
+    stdio: "pipe", env: { ...process.env, HOME: config.home },
+  });
+  const keys = createECDH("prime256v1");
+  keys.generateKeys();
+  const device = { endpoint: "https://web.push.apple.com/synthetic-direct-push",
+    keys: { p256dh: keys.getPublicKey().toString("base64url"), auth: randomBytes(16).toString("base64url") } };
+  await page.addInitScript(device => {
+    Object.defineProperty(navigator, "standalone", { value: true, configurable: true });
+    Object.defineProperty(Notification, "permission", { get: () => "denied", configurable: true });
+    const enrollment = "codexm-test-native-push";
+    const record = {
+      endpoint: device.endpoint, toJSON: () => device,
+      unsubscribe: async () => { sessionStorage.removeItem(enrollment); return true; },
+    };
+    let attempts = 0;
+    Object.defineProperty(window, "pushManager", {
+      configurable: true,
+      value: {
+        getSubscription: async () => sessionStorage.getItem(enrollment) ? record : null,
+        subscribe: async (options: PushSubscriptionOptionsInit) => {
+          if (!navigator.userActivation.isActive || !options.userVisibleOnly) throw new Error("missing click");
+          if (++attempts === 1 && !sessionStorage.getItem(enrollment)) throw new DOMException("device rejected request", "NotAllowedError");
+          sessionStorage.setItem(enrollment, "yes");
+          return record;
+        },
+      },
+    });
+    PushManager.prototype.subscribe = async () => { throw new Error("service worker used"); };
+  }, device);
+  let registrations = 0, recoveries = 0, deliveries = 0;
+  await page.route("**/auth/push", async route => {
+    const { action } = route.request().postDataJSON() ?? {};
+    if (action === "subscribe" && ++registrations === 1) {
+      return route.fulfill({ status: 503, json: { error: "일시적인 등록 실패" } });
+    }
+    if (action === "restore") recoveries++;
+    if (action === "test") {
+      if (++deliveries === 1) return route.fulfill({ status: 502, contentType: "text/html", body: "" });
+      return route.fulfill({ status: 410, json: { error: "기기의 푸시 구독이 만료됐습니다." } });
+    }
+    return route.continue();
+  });
+  await page.goto(url!);
+  await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
+  await page.getByRole("button", { name: "연결", exact: true }).click();
+  async function settings() {
+    await page.getByRole("button", { name: "설정", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "설정", exact: true });
+    await dialog.getByRole("button", { name: "알림", exact: true }).click();
+    return dialog;
+  }
+  const dialog = await settings();
+  const enable = dialog.getByRole("button", { name: "이 기기에서 알림 켜기" });
+  await enable.click();
+  await expect(dialog.getByRole("alert")).toContainText("NotAllowedError");
+  expect(registrations).toBe(0);
+  await enable.click();
+  await expect(dialog.getByRole("alert")).toHaveText("CodexM 서버 등록 실패 · 일시적인 등록 실패");
+  await enable.click();
+  await expect(dialog.getByRole("status")).toHaveText("이 기기에서 완료 알림을 받습니다.");
+  expect(registrations).toBe(2);
+  await dialog.getByRole("button", { name: "테스트 알림" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("테스트 알림 전송을 확인하지 못했습니다 (HTTP 502)");
+  await expect(dialog.getByRole("button", { name: "알림 끄기" })).toBeEnabled();
+  expect(deliveries).toBe(1);
+
+  await page.reload();
+  await expect.poll(() => recoveries).toBeGreaterThan(0);
+  const reopened = await settings();
+  await reopened.getByRole("button", { name: "테스트 알림" }).click();
+  await expect(reopened.getByRole("alert")).toContainText("푸시 구독이 만료됐습니다.");
+  await expect(reopened.getByRole("button", { name: "이 기기에서 알림 켜기" })).toBeEnabled();
+  expect(registrations).toBe(2);
+  expect(deliveries).toBe(2);
+});
 
 test("work details show commands, diffs, and tool results while loading long output on demand", async ({ page }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));

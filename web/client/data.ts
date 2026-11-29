@@ -2,7 +2,7 @@ import { Meteor } from "meteor/meteor";
 import { Tracker } from "meteor/tracker";
 import { useSyncExternalStore } from "react";
 import type { Data } from "../imports/contracts/types";
-import { currentSubscription } from "./push";
+import { currentSubscription, restoreCurrentPushSubscription } from "./push";
 export const queueDraftKeyPrefix = "codexm.queueDraft.";
 type AccessStatus = "checking" | "authenticated" | "anonymous" | "unavailable";
 type WebIdentity = { principal: string; admin: boolean };
@@ -191,6 +191,7 @@ export function authenticate(message?: string): Promise<void> {
       retryDelay = 1000;
       renewAt = Date.now() + renewalInterval;
       setAccess("authenticated", "", access.password, true, { principal: data.principal, admin: data.admin === true });
+      if (data.admin === true) void restoreCurrentPushSubscription().catch(() => {});
     } catch (error) {
       retryAuthentication(epoch, (error as Error).message);
     } finally {

@@ -7,7 +7,8 @@ import { LoginError } from "./auth";
 export type ChatCompletion = { thread: string; turn: string; at: number; title?: string; preview?: string };
 type PushMessage = { url: string; title: string; body?: string; test?: boolean; tag?: string };
 type Device = { subscription: PushSubscription; scope: string; owner: string; since: number };
-type State = { devices: Record<string, Device>; sent: Record<string, number> };
+type RetiredDevice = "expired" | "disabled";
+type State = { devices: Record<string, Device>; sent: Record<string, number>; retired?: Record<string, RetiredDevice> };
 type Deliver = (subscription: PushSubscription, payload: string, options: RequestOptions) => Promise<unknown>;
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -105,16 +106,17 @@ export class ChatPush {
     private readonly deliver: Deliver = sendNotification,
     private readonly now = Date.now,
   ) {
+    this.stateFile = join(dir, "push-devices.json");
+    this.state = privateJSON<State>(this.stateFile, () => ({ devices: {}, sent: {} }));
+    if (!this.state.devices || !this.state.sent) throw new Error("invalid push subscription state");
     const keyFile = join(dir, "push-vapid.json");
     this.keys = privateJSON(keyFile, () => {
+      if (Object.keys(this.state.devices).length) throw new Error("VAPID keys are missing for registered devices");
       const keys = generateVAPIDKeys();
       savePrivate(keyFile, keys);
       return keys;
     });
     if (!validKey(this.keys?.publicKey, 65) || !validKey(this.keys?.privateKey, 32)) throw new Error("invalid VAPID key pair");
-    this.stateFile = join(dir, "push-devices.json");
-    this.state = privateJSON<State>(this.stateFile, () => ({ devices: {}, sent: {} }));
-    if (!this.state.devices || !this.state.sent) throw new Error("invalid push subscription state");
   }
 
   private commit(state: State) {
@@ -124,41 +126,64 @@ export class ChatPush {
 
   async action(owner: string, value: unknown, lookupTitle?: (thread: string) => Promise<string | undefined>) {
     if (!value || typeof value !== "object") throw new LoginError("알림 요청을 확인해 주세요.", 400);
-    const input = value as { action?: unknown; endpoint?: unknown; subscription?: unknown; thread?: unknown };
+    const input = value as { action?: unknown; endpoint?: unknown; subscription?: unknown; thread?: unknown; applicationServerKey?: unknown };
     const scope = this.currentScope();
     const endpoint = pushEndpoint(input.endpoint);
     const id = endpoint ? hash(endpoint) : "";
     const device = this.state.devices[id];
-    if (input.action === "status") return { publicKey: this.keys.publicKey, subscribed: device?.scope === scope };
-    if (input.action === "subscribe") {
+    if (input.action === "status") return { publicKey: this.keys.publicKey, subscribed: device?.scope === scope,
+      expired: this.state.retired?.[id] === "expired" };
+    if (input.action === "subscribe" || input.action === "restore") {
       const subscription = readSubscription(input.subscription);
       if (!subscription) throw new LoginError("이 기기의 웹 푸시 구독 정보를 확인해 주세요.", 400);
       const key = hash(subscription.endpoint);
       const prior = this.state.devices[key];
-      const devices = Object.fromEntries(Object.entries(this.state.devices).filter(([, item]) => item.scope === scope));
-      if (!prior && Object.keys(devices).length >= 32) throw new LoginError("알림 기기 등록 한도에 도달했습니다.", 429);
+      const retired = this.state.retired?.[key];
+      if (retired === "expired" || input.applicationServerKey !== undefined &&
+        (!validKey(input.applicationServerKey, 65) || input.applicationServerKey.replace(/=+$/, "") !== this.keys.publicKey.replace(/=+$/, ""))) {
+        return { subscribed: false, expired: true };
+      }
+      if (input.action === "restore" && retired === "disabled") return { subscribed: false };
+      if (prior?.scope === scope && prior.owner === owner &&
+          prior.subscription.keys.p256dh === subscription.keys.p256dh && prior.subscription.keys.auth === subscription.keys.auth) {
+        return { subscribed: true };
+      }
+      const previous = Object.entries(this.state.devices);
+      const active = previous.filter(([, item]) => item.scope === scope);
+      if (prior?.scope !== scope && active.length >= 32) throw new LoginError("알림 기기 등록 한도에 도달했습니다.", 429);
+      // Keep the records belonging to earlier origins or credentials. Only a
+      // session authorized under the current scope can reactivate a device.
+      const old = previous.filter(([id, item]) => id !== key && item.scope !== scope)
+        .sort(([, a], [, b]) => b.since - a.since).slice(0, 32);
+      const devices = Object.fromEntries([...old, ...active]);
       devices[key] = { subscription, scope, owner, since: prior?.scope === scope ? prior.since : this.now() };
-      this.commit({ ...this.state, devices });
+      const remaining = { ...this.state.retired };
+      delete remaining[key];
+      this.commit({ ...this.state, devices, retired: remaining });
       return { subscribed: true };
     }
     if (input.action === "unsubscribe") {
-      if (device?.scope === scope) this.remove(id, device);
+      if (endpoint && (!device || device.scope === scope)) this.retire([id], "disabled");
       return { subscribed: false };
     }
     if (input.action === "test") {
+      const expired = "기기의 푸시 구독이 만료됐습니다. 알림을 다시 켜 주세요.";
+      if (this.state.retired?.[id] === "expired") throw new LoginError(expired, 410);
       if (!device || device.scope !== scope) throw new LoginError("이 기기에서 알림을 먼저 켜 주세요.", 400);
       const now = this.now();
       if ((this.tests.get(id) ?? 0) > now - 10_000) throw new LoginError("잠시 뒤에 다시 시험해 주세요.", 429);
       this.tests.set(id, now);
       const thread = typeof input.thread === "string" && uuid.test(input.thread) ? input.thread.toLowerCase() : "";
       const title = thread && lookupTitle ? await lookupTitle(thread).catch(() => undefined) : undefined;
-      if (!await this.send(id, device, {
+      const result = await this.send(id, device, {
         url: thread ? `/chat/${thread}` : "/",
         title: notificationText(title || "", 96) || "테스트 알림",
         body: thread ? "누르면 이 채팅이 열립니다." : "이 기기에서 완료 알림을 받을 수 있습니다.",
         test: true,
-      })) {
-        throw new LoginError("알림을 보내지 못했습니다. 구독 상태를 확인해 주세요.", 503);
+      });
+      if (result === "expired") throw new LoginError(expired, 410);
+      if (result !== "accepted") {
+        throw new LoginError("푸시 서비스에서 테스트 알림 전송을 확인하지 못했습니다. 잠시 뒤 다시 시험해 주세요.", 503);
       }
       return { accepted: true };
     }
@@ -168,21 +193,26 @@ export class ChatPush {
   logout(owner: string | undefined, endpoint: unknown) {
     const address = pushEndpoint(endpoint);
     const id = address ? hash(address) : "";
-    const devices = Object.fromEntries(Object.entries(this.state.devices).filter(([key, device]) => key !== id && device.owner !== owner));
-    if (Object.keys(devices).length !== Object.keys(this.state.devices).length) this.commit({ ...this.state, devices });
+    const ids = Object.entries(this.state.devices).filter(([key, device]) => key === id || device.owner === owner).map(([key]) => key);
+    if (id && !ids.includes(id)) ids.push(id);
+    this.retire(ids, "disabled");
   }
 
-  private remove(id: string, device: Device) {
-    if (this.state.devices[id] !== device) return;
+  private retire(ids: string[], reason: RetiredDevice) {
+    if (!ids.length) return;
     const devices = { ...this.state.devices };
-    delete devices[id];
-    this.tests.delete(id);
-    this.commit({ ...this.state, devices });
+    const retired = new Map(Object.entries(this.state.retired ?? {}));
+    for (const id of ids) {
+      retired.set(id, retired.get(id) === "expired" ? "expired" : reason);
+      delete devices[id];
+      this.tests.delete(id);
+    }
+    this.commit({ ...this.state, devices, retired: Object.fromEntries([...retired].slice(-128)) });
   }
 
   private async send(id: string, device: Device, payload: PushMessage) {
     const subscription = readSubscription(device.subscription);
-    if (!subscription || this.state.devices[id] !== device || this.currentScope() !== device.scope) return false;
+    if (!subscription || this.state.devices[id] !== device || this.currentScope() !== device.scope) return "failed";
     try {
       const { url, title, body, tag } = payload;
       // Older workers still read the top-level route and title. Browsers with
@@ -202,11 +232,15 @@ export class ChatPush {
         contentEncoding: "aes128gcm", TTL: payload.test ? 120 : 86_400, timeout: 8000,
         urgency: "normal", topic: payload.tag,
       });
-      return true;
+      return "accepted";
     } catch (error) {
-      const status = (error as {statusCode?: number}).statusCode;
-      if (status === 404 || status === 410) this.remove(id, device);
-      return false;
+      const status = (error as { statusCode?: number } | null)?.statusCode;
+      if (payload.test) console.warn("CodexM push test delivery failed", {
+        provider: new URL(subscription.endpoint).hostname, status: typeof status === "number" ? status : "transport",
+      });
+      if (status !== 404 && status !== 410) return "failed";
+      if (this.state.devices[id] === device) this.retire([id], "expired");
+      return "expired";
     }
   }
 
@@ -215,10 +249,7 @@ export class ChatPush {
     this.polling = true;
     try {
       const scope = this.currentScope();
-      if (!Object.values(this.state.devices).some(device => device.scope === scope)) {
-        this.commit({ ...this.state, devices: {} });
-        return;
-      }
+      if (!Object.values(this.state.devices).some(device => device.scope === scope)) return;
       const now = this.now();
       const after = now - lookback;
       const completions = await this.completions(after);

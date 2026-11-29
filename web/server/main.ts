@@ -231,6 +231,9 @@ async function body(req: import("node:http").IncomingMessage) {
     }
   },
 );
+// Caddy pools loopback HTTP/1.1 connections for two minutes by default.
+// Keep the upstream alive longer so a POST won't race its idle close.
+WebApp.httpServer.keepAliveTimeout = 130_000;
 WebApp.httpServer.prependListener("upgrade", (req, socket, head) => {
   if (!auth.validRequest(req.headers.host, req.headers.origin, true))
     socket.destroy();
