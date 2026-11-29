@@ -128,8 +128,8 @@ func TestWebChatOfficialActiveGUIUsesDedicatedRelay(t *testing.T) {
 	if err != nil || delivery["gui"] != true || delivery["state"] != "relay" || delivery["turnId"] != turn {
 		t.Fatal("the selected GUI chat must expose its active turn", delivery, err)
 	}
-	if _, err := call("web.exit", map[string]any{"thread_id": target, "turn_id": turn}); !errors.Is(err, errWebExitOwner) {
-		t.Fatal("web exit did not protect the GUI owner", err)
+	if _, err := call("web.exit", map[string]any{"thread_id": target, "turn_id": "old-turn"}); !errors.Is(err, errWebGUITransferChanged) {
+		t.Fatal("web exit accepted a stale GUI turn", err)
 	}
 	for _, change := range []bool{false, true} {
 		if _, err := call("web.send", map[string]any{"thread_id": target, "mode": "immediate", "text": "WRONG_GUI_ROUTE", "switch_account": change}); !errors.Is(err, errWebGUIRelayOnly) {

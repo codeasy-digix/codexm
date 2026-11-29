@@ -350,7 +350,7 @@ func (w *WebChat) dispatch(ctx context.Context, r Request, p webParams) (any, er
 	case "web.dispatchQueued":
 		return true, w.dispatchQueued(ctx)
 	case "web.exit":
-		return w.exitWebThread(ctx, r.Operation, p)
+		return w.exitWebThread(ctx, r, p)
 	}
 	member := p.Principal != "" && p.Principal != webPrimaryUser
 	if p.Thread != "" {

@@ -444,16 +444,20 @@ func (w *WebChat) releaseWebChat(ctx context.Context, source *webInputOwner, id 
 			return false, err
 		}
 	}
+	return true, w.archiveWebWriter(ctx, source, id)
+}
+
+func (w *WebChat) archiveWebWriter(ctx context.Context, source *webInputOwner, id string) error {
 	if err := verifyWebReleaseArchive(ctx, source.client, id); err != nil {
-		return false, err
+		return err
 	}
 	if err := w.verifyInputOwner(ctx, source, id, false); err != nil {
-		return false, err
+		return err
 	}
-	if err := callWebInput(ctx, source.client, "thread/archive", args, nil); err != nil {
-		return false, err
+	if err := callWebInput(ctx, source.client, "thread/archive", map[string]any{"threadId": id}, nil); err != nil {
+		return err
 	}
-	return true, w.waitWebRelease(ctx, source, id)
+	return w.waitWebRelease(ctx, source, id)
 }
 
 func (w *WebChat) settleWebTurn(ctx context.Context, source *webInputOwner, id string, interrupt bool, beforeInterrupt func(context.Context, string) error) error {

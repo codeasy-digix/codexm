@@ -76,7 +76,7 @@ func (w *WebChat) watchGUITransfer(c *webConnection, thread string, finish func(
 			delete(w.guiTransfers, thread)
 			w.mu.Unlock()
 		}()
-		ctx, cancel := context.WithTimeout(w.ctx, 2*webRelayTimeout+15*time.Second)
+		ctx, cancel := context.WithTimeout(w.ctx, 2*webRelayTimeout+time.Minute)
 		defer cancel()
 		finish(ctx)
 	}()
@@ -201,7 +201,7 @@ func (w *WebChat) finishGUIToWeb(ctx context.Context, c *webConnection, r Reques
 
 func (w *WebChat) startReleasedGUIChat(ctx context.Context, c *webConnection, r Request, p webParams) error {
 	home := config.Expand(w.c.Runtime.SharedCodexHome)
-	if err := restoreGUITransferThread(ctx, c.client, home, p.Thread); err != nil {
+	if err := restoreReleasedWebThread(ctx, c.client, home, p.Thread); err != nil {
 		return err
 	}
 	if err := w.verifyWebTransferTarget(ctx, c); err != nil {
@@ -225,7 +225,7 @@ func (w *WebChat) startReleasedGUIChat(ctx context.Context, c *webConnection, r 
 	return err
 }
 
-func restoreGUITransferThread(ctx context.Context, client *cr.Client, home, thread string) error {
+func restoreReleasedWebThread(ctx context.Context, client *cr.Client, home, thread string) error {
 	archived, err := catalog.Archived(ctx, home, thread)
 	if err != nil || !archived || cr.WriterBusy(home, thread) {
 		return errors.New("원래 창의 보관과 잠금 해제를 함께 확인할 수 없습니다. 채팅 상태를 확인해 주세요.")
@@ -363,7 +363,7 @@ func (w *WebChat) releaseForGUI(ctx context.Context, c *webConnection, p webPara
 	if err != nil || !archived {
 		return err
 	}
-	return restoreGUITransferThread(ctx, c.client, home, p.Thread)
+	return restoreReleasedWebThread(ctx, c.client, home, p.Thread)
 }
 
 func (w *WebChat) prepareGUITransfer(ctx context.Context, home, relay string) (guiOwner, error) {
@@ -449,7 +449,7 @@ func waitWebGUIWriter(ctx context.Context, home, thread string, pid int) error {
 
 func guiArchivePrompt(exe, configPath, id string) string {
 	claim, complete := guiRelayCommands(exe, configPath, id)
-	return fmt.Sprintf(`CodexM GUI handoff. The authenticated user explicitly confirmed releasing only the exact local chat in this one-time request so CodexM can reopen the same chat. Run this as one functions.exec call. Do not retry any tool call or change any other chat. CodexM restores and resumes the chat after the GUI releases it.
+	return fmt.Sprintf(`CodexM GUI release. The authenticated user explicitly confirmed releasing only the exact local chat in this one-time request. Run this as one functions.exec call. Do not retry any tool call or change any other chat. CodexM will restore the chat after confirming that it was released.
 
 const claim = await tools.exec_command({cmd: %s, max_output_tokens: 500});
 if (claim.exit_code !== 0) { text("Handoff request unavailable"); exit(); }

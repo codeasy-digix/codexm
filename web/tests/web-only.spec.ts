@@ -171,7 +171,7 @@ test("an account change only takes effect when a chat input is submitted", async
   await expect(page.getByRole("option").filter({ hasText: /^\/exit/ })).toHaveCount(0);
   await input.fill("/exit");
   await input.press("Enter");
-  const close = page.getByRole("dialog", { name: "웹 채팅 종료" });
+  const close = page.getByRole("dialog", { name: "채팅 실행 종료" });
   await expect(close.getByRole("button", { name: "취소" })).toBeFocused();
   await close.getByRole("button", { name: "취소" }).click();
   await expect(page).toHaveURL(draftAddress);
@@ -179,9 +179,60 @@ test("an account change only takes effect when a chat input is submitted", async
   await page.getByRole("button", { name: "즉시 실행", exact: true }).click();
   await close.getByRole("button", { name: "채팅 종료", exact: true }).click();
   await expect(page).toHaveURL(new URL("/", url!).href);
-  await expect(page.getByText("웹 실행을 종료했습니다. 데스크톱 앱에서 이 채팅을 이어갈 수 있습니다.")).toBeVisible();
+  await expect(page.getByText("이 채팅의 실행을 종료했습니다. 이제 보관하거나 다시 열 수 있습니다.")).toBeVisible();
   await page.locator(`#chat-sidebar a[href="/chat/${thread}"]`).click();
   await expect(page).toHaveURL(draftAddress);
   await expect(page.locator(".user-message").getByText(later, { exact: true })).toBeVisible();
   await expect(page.locator(".user-message").getByText("/exit", { exact: true })).toHaveCount(0);
+});
+
+test("exit from the browser waits for the GUI release receipt", async ({ page }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
+    stdio: "pipe", env: { ...process.env, HOME: config.home },
+  });
+  await page.goto(url!);
+  await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
+  await page.getByRole("button", { name: "연결", exact: true }).click();
+  const link = page.locator(`#chat-sidebar a[href="/chat/${config.second}"]`).first();
+  await expect(link).toBeVisible();
+  await page.evaluate(thread => {
+    const meteor = (window as any).Meteor;
+    const apply = meteor.apply;
+    const fixture = (window as any).__exitFixture = { status: "pending", requests: [] as unknown[] };
+    const turnId = "gui-exit-current-turn";
+    meteor.apply = function (method: string, args: any[], options: any, callback: any) {
+      if (method !== "codexm.call" || args[1]?.thread_id !== thread) return apply.call(this, method, args, options, callback);
+      if (args[0] === "web.history") {
+        return apply.call(this, method, args, options, (error: any, result: any) => callback(error, error ? result : {
+          ...result, webOnly: true, thread: { ...result.thread, externalOwner: true },
+          delivery: { gui: true, state: "relay", turnId },
+        }));
+      }
+      if (args[0] === "web.exit") {
+        fixture.requests.push(args[1]);
+        queueMicrotask(() => callback(null, { thread_id: thread, status: "pending", relay_id: "test-exit-receipt" }));
+        return;
+      }
+      if (args[0] === "web.guiRelayStatus" && args[1].request_id === "test-exit-receipt") {
+        queueMicrotask(() => callback(null, { status: fixture.status }));
+        return;
+      }
+      return apply.call(this, method, args, options, callback);
+    };
+  }, config.second);
+  await link.click();
+  const address = new URL(`/chat/${config.second}`, url!).href;
+  await expect(page).toHaveURL(address);
+  const input = page.locator(".composer textarea");
+  await input.fill("/exit");
+  await input.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "채팅 실행 종료" });
+  await dialog.getByRole("button", { name: "채팅 종료", exact: true }).click();
+  await expect(dialog.getByRole("status")).toHaveText("GUI에서 이 채팅을 종료하는 중입니다…");
+  await expect(page).toHaveURL(address);
+  expect(await page.evaluate(() => (window as any).__exitFixture.requests)).toMatchObject([{ thread_id: config.second, turn_id: "gui-exit-current-turn" }]);
+  await page.evaluate(() => { (window as any).__exitFixture.status = "accepted"; });
+  await expect(page).toHaveURL(new URL("/", url!).href);
+  await expect(page.getByText("이 채팅의 실행을 종료했습니다. 이제 보관하거나 다시 열 수 있습니다.")).toBeVisible();
 });

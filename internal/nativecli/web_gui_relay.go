@@ -89,7 +89,7 @@ func verifiedDesktopServerHelper(ctx context.Context, owner guiOwner) bool {
 	}
 	bundle := desktopServerHelperBundle(owner.App, helper.Executable)
 	const requirement = `=anchor apple generic and identifier "com.openai.codex.helper" and certificate leaf[subject.OU] = "2DC432GLL2"`
-	if bundle == "" || exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "-R", requirement, bundle).Run() != nil {
+	if bundle == "" || verifySignedGUIProcess(ctx, helper.PID, requirement) != nil {
 		return false
 	}
 	return sameProcess(ctx, owner.Process) && sameProcess(ctx, helper) && sameProcess(ctx, owner.Writer)
@@ -291,6 +291,11 @@ func (w *WebChat) queueGUIRelay(ctx context.Context, c *webConnection, r Request
 		}
 	} else if err := w.verifyGUIQueueWriter(probe, home, p.Thread, owner.Writer); err != nil {
 		return "", err
+	}
+	if transfer == "archive" {
+		if err := verifyWebReleaseArchive(probe, c.client, p.Thread); err != nil {
+			return "", err
+		}
 	}
 	self, err := os.Executable()
 	if err != nil || !filepath.IsAbs(w.c.Path) {
@@ -541,6 +546,7 @@ func completeGUIRelay(c config.Config, relay, id, outcome string) error {
 		if outcome == "accepted" {
 			if saved.Archive {
 				saved.State = "released"
+				saved.ExpiresAt = time.Now().Add(webRelayTimeout)
 			} else if saved.Acquire {
 				saved.State = "acquired"
 			}

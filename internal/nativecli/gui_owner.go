@@ -103,6 +103,18 @@ func verifyGUIApp(ctx context.Context, app string) error {
 	}
 	return nil
 }
+
+func verifySignedGUIProcess(ctx context.Context, pid int, requirement string) error {
+	if runtime.GOOS != "darwin" || pid <= 1 {
+		return errors.New("invalid macOS GUI process")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	// Verify the running executable and signing identity. Bundle artwork and
+	// other resources are irrelevant to which program owns a live chat.
+	return exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--ignore-resources", "-R", requirement, strconv.Itoa(pid)).Run()
+}
+
 func findGUIOwner(ctx context.Context, c config.Config, id string) (guiOwner, error) {
 	var owner guiOwner
 	if runtime.GOOS != "darwin" {
@@ -126,10 +138,9 @@ func guiOwnerForPID(ctx context.Context, pid int) (guiOwner, error) {
 		// Only a bundle's main executable qualifies; nested CLI helpers alone do not.
 		if prefix, _, ok := strings.Cut(p.Executable, ".app/Contents/MacOS/"); ok {
 			app := prefix + ".app"
-			if p.Executable == filepath.Join(app, "Contents", "MacOS", filepath.Base(p.Executable)) && p.PID != writer.PID {
-				if err := verifyGUIApp(ctx, app); err == nil && strings.HasPrefix(writer.Executable, app+"/Contents/") {
-					return guiOwner{Process: p, Writer: writer, App: app}, nil
-				}
+			if p.Executable == filepath.Join(app, "Contents", "MacOS", filepath.Base(p.Executable)) && p.PID != writer.PID &&
+				strings.HasPrefix(writer.Executable, app+"/Contents/") && verifySignedGUIProcess(ctx, p.PID, guiSigningRequirement) == nil {
+				return guiOwner{Process: p, Writer: writer, App: app}, nil
 			}
 		}
 		if p.Parent <= 1 {

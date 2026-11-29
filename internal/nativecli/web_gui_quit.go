@@ -118,7 +118,7 @@ func findWebDesktop(ctx context.Context) (webDesktop, error) {
 			continue
 		}
 		// Check the running code's signature directly, including the publisher.
-		if err := exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "-R", guiSigningRequirement, strconv.Itoa(pid)).Run(); err != nil {
+		if err := verifySignedGUIProcess(ctx, pid, guiSigningRequirement); err != nil {
 			continue
 		}
 		if desktop.main.pid != 0 {
