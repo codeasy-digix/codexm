@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/codeasy-digix/codexm/internal/config"
 	"golang.org/x/term"
@@ -26,12 +27,49 @@ type loginRecord struct {
 	Hash       string `json:"hash"`
 }
 
+var webUsername = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
+
 func saveLogin(state, username, password string) error {
-	if !regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`).MatchString(username) {
+	return saveWebLogin(state, username, password, false)
+}
+
+func memberLoginPath(state, username string) string {
+	identity := sha256.Sum256([]byte(strings.ToLower(username)))
+	return filepath.Join(state, "members", hex.EncodeToString(identity[:])+".json")
+}
+
+func saveWebLogin(state, username, password string, member bool) error {
+	if !webUsername.MatchString(username) {
 		return errors.New("username must contain 1–64 letters, numbers, or _.@-")
 	}
 	if len(password) < 8 || len(password) > 1024 || strings.ContainsAny(password, "\r\n\x00") {
 		return errors.New("password must contain 8–1024 bytes without newlines")
+	}
+	if err := os.MkdirAll(state, 0700); err != nil {
+		return err
+	}
+	fd, err := syscall.Open(filepath.Join(state, "login.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(fd)
+	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
+		return err
+	}
+	path := filepath.Join(state, "login.json")
+	memberPath := memberLoginPath(state, username)
+	if member {
+		var admin loginRecord
+		raw, err := os.ReadFile(path)
+		if err != nil || json.Unmarshal(raw, &admin) != nil || admin.Username == "" {
+			return errors.New("configure the primary web login before creating a member")
+		}
+		if strings.EqualFold(username, admin.Username) {
+			return errors.New("the primary web username is reserved")
+		}
+		path = memberPath
+	} else if _, err := os.Lstat(memberPath); !os.IsNotExist(err) {
+		return errors.New("this username is already reserved for a member")
 	}
 	salt := make([]byte, 32)
 	if _, err := rand.Read(salt); err != nil {
@@ -45,10 +83,10 @@ func saveLogin(state, username, password string) error {
 	if err != nil {
 		return err
 	}
-	return config.AtomicWrite(filepath.Join(state, "login.json"), b, 0600)
+	return config.AtomicWrite(path, b, 0600)
 }
 
-func configureLogin(state, username string, stdin bool, out io.Writer) error {
+func configureLogin(state, username string, stdin, member bool, out io.Writer) error {
 	var password []byte
 	var err error
 	if stdin {
@@ -74,9 +112,9 @@ func configureLogin(state, username string, stdin bool, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err = saveLogin(state, username, string(password)); err != nil {
+	if err = saveWebLogin(state, username, string(password), member); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "Web login saved. Previous browser sessions are revoked; native Codex accounts are unchanged.")
+	fmt.Fprintln(out, "Web login saved. Earlier browser sessions for this login are revoked.")
 	return nil
 }

@@ -9,7 +9,8 @@ import type { Theme } from "./theme";
 const sections = { appearance: "화면", notifications: "알림", shortcuts: "단축키", accounts: "계정 관리" } as const;
 type Section = keyof typeof sections;
 
-export function WorkspaceSettings({ theme, onTheme, thread, accounts, shortcuts, onClose }: {
+export function WorkspaceSettings({ admin, theme, onTheme, thread, accounts, shortcuts, onClose }: {
+  admin: boolean;
   theme: Theme;
   onTheme: (theme: Theme) => void;
   thread?: string;
@@ -22,8 +23,10 @@ export function WorkspaceSettings({ theme, onTheme, thread, accounts, shortcuts,
   const [signedOut, setSignedOut] = useState(false);
   return <Modal title="설정" onClose={onClose} className="workspace-settings">
     <nav className="settings-nav" aria-label="설정 메뉴">
-      {(Object.keys(sections) as Section[]).map(key =>
-        <button type="button" key={key} aria-pressed={section === key} onClick={() => setSection(key)}>{sections[key]}</button>)}
+      {(Object.keys(sections) as Section[]).filter(key => admin || key !== "notifications").map(key =>
+        <button type="button" key={key} aria-pressed={section === key} onClick={() => setSection(key)}>
+          {!admin && key === "accounts" ? "로그인" : sections[key]}
+        </button>)}
     </nav>
     <div className="settings-panel">
       {section === "appearance" && <label>테마<select value={theme} onChange={event => onTheme(event.target.value as Theme)}>
@@ -35,7 +38,7 @@ export function WorkspaceSettings({ theme, onTheme, thread, accounts, shortcuts,
         onClose();
       }} onClose={() => setSection("appearance")} />}
       {section === "accounts" && <>
-        <Accounts accounts={accounts} />
+        {admin && <Accounts accounts={accounts} />}
         <div className="settings-session">
           <button type="button" disabled={signedOut} onClick={async () => {
             setSignedOut(true);

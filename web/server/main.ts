@@ -4,7 +4,7 @@ import { WebApp } from "meteor/webapp";
 import { join, isAbsolute } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { LocalAuth, LoginError } from "./auth";
+import { LocalAuth, LoginError, webAdmin } from "./auth";
 import { BridgeClient, type BridgeError } from "./bridge";
 import { ChatPush } from "./push";
 import { ChatHistoryCache } from "./history-cache";
@@ -13,6 +13,7 @@ import { ChatCatalogCache } from "./catalog-cache";
 import { deleteArtifacts, serveArtifact } from "./artifacts";
 import { serveUpload } from "./uploads";
 import { LocalTerminal } from "./local-terminal";
+import { WebChatOwnership, webMemberMethods, webThreadMethods } from "./ownership";
 import { bridgeContract, chatTitle, type ChatThread } from "../imports/contracts/web";
 
 const origin = new URL(process.env.ROOT_URL || "http://127.0.0.1:4317").origin;
@@ -22,11 +23,12 @@ if (!state || !isAbsolute(state))
 if (process.env.BIND_IP !== "127.0.0.1")
   throw new Error("BIND_IP must be 127.0.0.1");
 mkdirSync(state, { recursive: true, mode: 0o700 });
-const auth = new LocalAuth(state, origin);
+const auth = new LocalAuth(state, origin, Date.now, process.env.CODEXM_WEB_ONLY === "true");
 const bridge = new BridgeClient(
   process.env.CODEXM_BINARY || "",
   process.env.CODEXM_CONFIG || "",
 );
+const ownership = new WebChatOwnership(state, () => bridge.call("web.legacyThreads"));
 const database = new CacheDatabase(state);
 const historyCache = new ChatHistoryCache(database);
 const catalogCache = new ChatCatalogCache(database, cursor => bridge.call("web.catalogIndex", { cursor }));
@@ -37,8 +39,11 @@ const terminal = new LocalTerminal(process.env.CODEXM_WEB_TERMINAL_PTY || "", au
   });
 const pushes = (() => {
   try {
-    return new ChatPush(state, origin, () => auth.notificationScope(),
-      after => bridge.call("web.completions", { after_ms: after }));
+    return new ChatPush(state, origin, () => auth.notificationScope(), async after => {
+      await ownership.ready();
+      const completions = await bridge.call("web.completions", { after_ms: after });
+      return completions.filter((chat: { thread: string }) => ownership.owns(webAdmin, chat.thread));
+    });
   } catch {
     console.error("CodexM push storage or keys could not be loaded");
     return undefined;
@@ -47,7 +52,9 @@ const pushes = (() => {
 const connections = new Map<string, Meteor.Connection>();
 const methods = new Map<string, { mutation: boolean; model: boolean }>();
 const internalMethods = new Set(["web.completions", "web.historyVersion", "web.historySources", "web.historyPage",
-  "web.dispatchQueued", "web.catalogIndex", "web.artifact"]);
+  "web.dispatchQueued", "web.catalogIndex", "web.legacyThreads", "web.artifact", "snapshot"]);
+const globalWebMethods = new Set(["web.catalog", "web.create", "web.models", "web.usage", "web.projectCreate",
+  "web.directories", "web.guiQuitPreview", "web.guiQuit"]);
 const catalogMutations = new Set(["web.pin", "web.move", "web.archive", "web.delete", "web.projectCreate", "web.rename", "web.fork",
   "accounts.remove", "accounts.setDefault"]);
 // The bridge bounds sign-in attempts. Keep a matching in-memory record so
@@ -55,9 +62,9 @@ const catalogMutations = new Set(["web.pin", "web.move", "web.archive", "web.del
 const catalogLogins = new Set<string>();
 let catalogAfterSend: ReturnType<typeof setTimeout> | undefined;
 let capabilities: any;
-const owner = (id?: string) => {
+const identity = (id?: string) => {
   try {
-    return auth.require(id || "");
+    return auth.identity(id || "");
   } catch {
     throw new Meteor.Error(
       "authentication_required",
@@ -65,6 +72,14 @@ const owner = (id?: string) => {
     );
   }
 };
+const owner = (id?: string) => identity(id).browser;
+const chatNotFound = () => new Meteor.Error("chat_not_found", "채팅을 찾을 수 없습니다.");
+async function canAccessThread(session: string, thread: string) {
+  try {
+    await ownership.ready();
+    return ownership.owns(auth.principal(session), thread);
+  } catch { return false; }
+}
 function bridgeError(error: unknown) {
   const e = error as BridgeError;
   return new Meteor.Error(e.code || "request_failed", e.message);
@@ -114,11 +129,11 @@ async function body(req: import("node:http").IncomingMessage) {
     if (auth.secure) res.setHeader("Strict-Transport-Security", "max-age=86400");
     if (req.url === "/sw.js") res.setHeader("Cache-Control", "no-cache");
     if (req.url?.startsWith("/artifacts/")) {
-      await serveArtifact(req, res, state!, auth, bridge);
+      await serveArtifact(req, res, state!, auth, bridge, canAccessThread);
       return;
     }
     if (req.url?.startsWith("/uploads/")) {
-      await serveUpload(req, res, state!, auth);
+      await serveUpload(req, res, state!, auth, canAccessThread);
       return;
     }
     if (!isAuth) {
@@ -155,19 +170,27 @@ async function body(req: import("node:http").IncomingMessage) {
         res.end("{}");
       } else if (req.url === "/auth/ticket" || req.url === "/auth/renew") {
         const { session, cookie } = auth.resume(req.headers.cookie);
-        const result = req.url === "/auth/ticket" ? { ticket: auth.ticket(session) } : {};
+        const principal = auth.principal(session);
+        const result = req.url === "/auth/ticket" ? { ticket: auth.ticket(session), principal, admin: principal === webAdmin } : {};
         if (cookie) res.setHeader("Set-Cookie", cookie);
         res.end(JSON.stringify(result));
       } else if (req.url === "/auth/terminal-ticket") {
-        res.end(JSON.stringify(await terminal.ticket(req.headers.cookie, await body(req))));
+        const session = auth.session(req.headers.cookie);
+        if (!session) throw new LoginError("로그인이 필요합니다.");
+        if (auth.principal(session) !== webAdmin) throw new LoginError("이 계정에서는 터미널을 사용할 수 없습니다.", 403);
+        const input = await body(req);
+        if (input?.thread && !(await canAccessThread(session, input.thread))) throw new LoginError("채팅을 찾을 수 없습니다.", 404);
+        res.end(JSON.stringify(await terminal.ticket(req.headers.cookie, input)));
       } else {
         const session = auth.session(req.headers.cookie);
         if (!session) throw new Error("로그인이 필요합니다.");
         if (req.url === "/auth/push") {
+          if (auth.principal(session) !== webAdmin) throw new LoginError("이 계정에서는 기기 알림을 설정할 수 없습니다.", 403);
           if (!pushes) throw new LoginError("서버 알림 설정을 읽을 수 없습니다.", 503);
           const data = await body(req);
           try {
             res.end(JSON.stringify(await pushes.action(auth.notificationOwner(session), data, async id => {
+              if (!(await canAccessThread(session, id))) return undefined;
               const thread: ChatThread | null = await bridge.call("web.thread", { thread_id: id });
               return thread ? chatTitle(thread) : undefined;
             })));
@@ -179,9 +202,10 @@ async function body(req: import("node:http").IncomingMessage) {
         }
         else if (req.url === "/auth/logout") {
           const data = await body(req);
+          const admin = auth.principal(session) === webAdmin;
           const browser = auth.logout(session);
           terminal.closeBrowser(session);
-          try { pushes?.logout(browser, data?.endpoint); }
+          try { if (admin) pushes?.logout(browser, data?.endpoint); }
           catch { console.error("CodexM push subscription could not be removed"); }
           // Revoke web access immediately; cancel only this browser's owned
           // pending auth helper, never a conversation or another browser's login.
@@ -249,10 +273,13 @@ Meteor.methods({
     return catalogCache.refresh().catch(() => {});
   },
   async "codexm.cachedHistory"(params: Record<string, unknown>) {
-    const browser = owner(this.connection?.id);
+    const { browser, principal } = identity(this.connection?.id);
     if (!params || typeof params !== "object" || Array.isArray(params))
       throw new Meteor.Error("invalid_input");
     this.unblock();
+    await ownership.ready();
+    owner(this.connection?.id);
+    if (!ownership.owns(principal, params.thread_id)) throw chatNotFound();
     const page = await historyCache.peek(params, thread => bridge.call("web.historyVersion", { thread_id: thread }, browser));
     owner(this.connection?.id);
     return page;
@@ -262,7 +289,8 @@ Meteor.methods({
     params: Record<string, unknown>,
     operation: string,
   ) {
-    const browser = owner(this.connection?.id);
+    const { browser, principal } = identity(this.connection?.id);
+    const admin = principal === webAdmin;
     if (
       typeof method !== "string" ||
       !params ||
@@ -275,12 +303,33 @@ Meteor.methods({
     if (!capabilities) await bootstrap();
     const spec = methods.get(method);
     if (!spec || internalMethods.has(method)) throw new Meteor.Error("unsupported");
+    if (method.startsWith("web.") && !webThreadMethods.has(method) && !globalWebMethods.has(method))
+      throw new Meteor.Error("unsupported");
+    if (!admin && !webMemberMethods.has(method) && method !== "web.skills")
+      throw new Meteor.Error("forbidden", "이 계정에서 사용할 수 없는 기능입니다.");
     if (spec.mutation && !/^[A-Za-z0-9_-]{16,128}$/.test(operation))
       throw new Meteor.Error("invalid_input", "요청 ID가 필요합니다.");
     if (!spec.mutation && method.startsWith("web.")) this.unblock();
     try {
+      await ownership.ready();
+      owner(this.connection?.id);
+      if (webThreadMethods.has(method) && !(method === "web.activity" && !params.thread_id) &&
+          !ownership.owns(principal, params.thread_id)) throw chatNotFound();
+      // Only the authenticated session can supply a web principal. Member
+      // chats use the shared default login in their restricted workspace.
+      params = { ...params, web_principal: principal };
+      if (!admin) {
+        if (method === "web.skills") return [];
+        if (method === "web.create") params = { web_principal: principal };
+        if (method === "web.send" && (params.gui_handoff || params.mode === "relay" ||
+          params.switch_account || params.goal || params.plan || (Array.isArray(params.skills) && params.skills.length)))
+          throw new Meteor.Error("forbidden", "회원 채팅에서는 일반 메시지를 보낼 수 있습니다.");
+        params.account = "default";
+      }
       if (method === "web.catalog") {
-        const result = await catalogCache.read(params);
+        const result = await catalogCache.read(params, { id: principal, owns: id => ownership.owns(principal, id),
+          metadata: admin ? undefined : { projects: [], accounts: [], defaultAccount: "default",
+            guiQuitAvailable: false, defaultCwd: "" } });
         owner(this.connection?.id);
         return result;
       }
@@ -297,6 +346,9 @@ Meteor.methods({
         spec.mutation,
       );
       if (!spec.mutation && method.startsWith("web.")) owner(this.connection?.id);
+      if (method === "web.activity") {
+        result.threads = Object.fromEntries(Object.entries(result.threads ?? {}).filter(([id]) => ownership.owns(principal, id)));
+      }
       if (method === "web.delete" && result?.deleted === true && typeof result.thread_id === "string") {
         await Promise.all([historyCache.deleted(result.thread_id), deleteArtifacts(state!, result.thread_id)]);
       }
@@ -315,6 +367,7 @@ Meteor.methods({
       }
       return result;
     } catch (error) {
+      if (error instanceof Meteor.Error) throw error;
       throw bridgeError(error);
     }
   },
@@ -334,11 +387,13 @@ Meteor.publish("codexm.state", function () {
     }
     running = true;
     try {
+      const { principal } = identity(this.connection.id);
+      const admin = principal === webAdmin;
+      const caps = await bootstrap();
+      const snapshot = admin ? { accounts: (await bridge.call("snapshot")).accounts } : { accounts: [] };
       owner(this.connection.id);
-      const caps = await bootstrap(),
-        snapshot = await bridge.call("snapshot");
       if (stopped) return;
-      const doc = { capabilities: caps, snapshot, terminalAvailable: terminal.available, connectionError: "" },
+      const doc = { capabilities: caps, snapshot, terminalAvailable: admin && terminal.available, connectionError: "" },
         serialized = JSON.stringify(doc, (key, value) =>
           key === "observed_at" ? undefined : value,
         );
@@ -390,6 +445,7 @@ Meteor.startup(async () => {
   );
   try {
     await bootstrap();
+    await ownership.ready();
   } catch {
     /* State publication reports reconnects. */
   }

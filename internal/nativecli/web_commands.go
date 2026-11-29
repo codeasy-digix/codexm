@@ -97,7 +97,7 @@ func (w *WebChat) renameWebChat(ctx context.Context, selected *webConnection, p 
 	return map[string]any{"thread_id": p.Thread, "name": name}, nil
 }
 
-func (w *WebChat) forkWebChat(ctx context.Context, c *webConnection, id string) (any, error) {
+func (w *WebChat) forkWebChat(ctx context.Context, c *webConnection, id, principal string) (any, error) {
 	if strings.EqualFold(id, w.c.Runtime.WebGUIRelay) {
 		return nil, errors.New("복제할 채팅을 찾을 수 없습니다.")
 	}
@@ -114,6 +114,7 @@ func (w *WebChat) forkWebChat(ctx context.Context, c *webConnection, id string) 
 	// Fork reads the saved source history and creates a new native thread. It
 	// needs neither the source writer nor a turn/start call.
 	var result struct {
+		webMemberPermissions
 		Thread struct {
 			WebThread
 			ForkedFrom string `json:"forkedFromId"`
@@ -122,6 +123,13 @@ func (w *WebChat) forkWebChat(ctx context.Context, c *webConnection, id string) 
 		Effort string `json:"reasoningEffort"`
 	}
 	args := map[string]any{"threadId": id, "excludeTurns": true}
+	member, err := webThreadMember(w.c, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.memberThreadArgs(ctx, c, member, args); err != nil {
+		return nil, err
+	}
 	if err := callWebInput(ctx, c.client, "thread/fork", args, &result); err != nil {
 		return nil, err
 	}
@@ -130,6 +138,13 @@ func (w *WebChat) forkWebChat(ctx context.Context, c *webConnection, id string) 
 		(result.Thread.ForkedFrom != "" && result.Thread.ForkedFrom != id) {
 		return nil, errWebInputUnconfirmed
 	}
+	if !result.verified(member) {
+		return nil, errWebMemberPermissions
+	}
+	if err := keepWebThreadOwner(w.c, thread.ID, principal); err != nil {
+		return nil, err
+	}
+	c.rememberMember(thread.ID, member)
 	w.rememberAccount(thread.ID, c.account)
 	thread.Account, thread.Project = c.account, source.Project
 	if thread.Model == "" {
@@ -210,6 +225,9 @@ func (w *WebChat) runWebCommand(ctx context.Context, selected *webConnection, me
 		return nil, errWebOtherOwner
 	}
 	defer owner.release()
+	if err := w.verifyMemberWriter(p.Thread, owner); err != nil {
+		return nil, err
+	}
 	if !sameWebLogin(owner.web, selected) {
 		return nil, errors.New("현재 채팅을 실행하는 계정을 선택해 주세요.")
 	}

@@ -39,6 +39,7 @@ var WebMethods = []Method{
 	{"web.historyPage", false, false},
 	{"web.dispatchQueued", false, false},
 	{"web.catalogIndex", false, false},
+	{"web.legacyThreads", false, false},
 	{"web.directories", false, false},
 	{"web.skills", false, false},
 	{"web.artifacts", false, false}, {"web.artifactRegister", true, false}, {"web.artifact", false, false},
@@ -95,6 +96,7 @@ type webParams struct {
 	FilePath        string          `json:"file_path"`
 	Artifact        string          `json:"artifact_id"`
 	UploadIDs       []string        `json:"uploads"`
+	Principal       string          `json:"web_principal"`
 	uploads         []webUpload
 	nativeInput     []map[string]any
 	selectedSkills  []webSkill
@@ -108,17 +110,19 @@ type webConnection struct {
 	login      accounts.LoginIdentity
 	generation uint64
 	// The connection pool lock guards usage and retirement.
-	inUse       int
-	retiring    bool
-	checkAfter  time.Time
-	mu          sync.Mutex
-	pending     map[string]cr.Message
-	models      []webModel
-	modelsAt    time.Time
-	live        map[string]*webLiveEntry
-	predictions map[string]webPrediction
-	planMode    map[string]bool
-	contextUse  map[string]webContextUsage
+	inUse         int
+	retiring      bool
+	checkAfter    time.Time
+	mu            sync.Mutex
+	pending       map[string]cr.Message
+	models        []webModel
+	modelsAt      time.Time
+	live          map[string]*webLiveEntry
+	predictions   map[string]webPrediction
+	planMode      map[string]bool
+	contextUse    map[string]webContextUsage
+	memberRuntime bool
+	memberThreads map[string]string
 }
 
 type WebChat struct {
@@ -314,6 +318,8 @@ func (w *WebChat) Dispatch(ctx context.Context, r Request) (any, error) {
 
 func (w *WebChat) dispatch(ctx context.Context, r Request, p webParams) (any, error) {
 	switch r.Method {
+	case "web.legacyThreads":
+		return w.legacyThreadIDs(ctx)
 	case "web.catalog":
 		return w.catalog(ctx, nil, p)
 	case "web.catalogIndex":
@@ -346,7 +352,15 @@ func (w *WebChat) dispatch(ctx context.Context, r Request, p webParams) (any, er
 	case "web.exit":
 		return w.exitWebThread(ctx, r.Operation, p)
 	}
-	connection, err := w.connection(ctx, p.Account)
+	member := p.Principal != "" && p.Principal != webPrimaryUser
+	if p.Thread != "" {
+		recorded, err := webThreadMember(w.c, p.Thread)
+		if err != nil {
+			return nil, err
+		}
+		member = member || recorded != ""
+	}
+	connection, err := w.chatConnection(ctx, p.Account, member)
 	if err != nil {
 		return nil, err
 	}
@@ -396,6 +410,10 @@ func (w *WebChat) prepare(ctx context.Context, c *webConnection, id string) erro
 	if err := w.verifyOwner(ctx, c, id, false); err != nil {
 		return err
 	}
+	member, err := webThreadMember(w.c, id)
+	if err != nil {
+		return err
+	}
 	// A new native thread has no rollout until its first turn. Loading it again
 	// would fail and is unnecessary: the creating server already owns it.
 	loaded, err := webLoadedThreads(ctx, c.client)
@@ -403,18 +421,30 @@ func (w *WebChat) prepare(ctx context.Context, c *webConnection, id string) erro
 		return err
 	}
 	if _, found := loaded[id]; found {
+		if !c.memberVerified(id, member) {
+			return errWebMemberPermissions
+		}
 		return nil
 	}
 	var resumed struct {
+		webMemberPermissions
 		Thread            struct{ ID string }
 		CollaborationMode struct{ Mode string }
 	}
-	if err := c.client.Call(ctx, "thread/resume", map[string]any{"threadId": id, "excludeTurns": true}, &resumed); err != nil {
+	args := map[string]any{"threadId": id, "excludeTurns": true}
+	if err := w.memberThreadArgs(ctx, c, member, args); err != nil {
 		return err
+	}
+	if err := c.client.Call(ctx, "thread/resume", args, &resumed); err != nil {
+		return err
+	}
+	if !resumed.verified(member) {
+		return errWebMemberPermissions
 	}
 	if resumed.Thread.ID != id {
 		return errors.New("official resume returned a different thread")
 	}
+	c.rememberMember(id, member)
 	c.setPlanMode(id, resumed.CollaborationMode.Mode == "plan")
 	return w.verifyOwner(ctx, c, id, true)
 }

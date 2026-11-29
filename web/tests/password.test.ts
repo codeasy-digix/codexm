@@ -1,16 +1,43 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { pbkdf2Sync } from "node:crypto";
-import { mkdtempSync, readFileSync, writeFileSync, rmSync, chmodSync } from "node:fs";
+import { createHash, pbkdf2Sync } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LocalAuth } from "../server/auth.ts";
 
-function credentials(dir: string, password = "fixture-password") {
+function credentials(dir: string, password = "fixture-password", username = "fixture", filename = "login.json") {
   const salt = "ab".repeat(32);
-  writeFileSync(join(dir, "login.json"), JSON.stringify({ username: "fixture", algorithm: "pbkdf2-sha256", iterations: 600000, salt,
+  writeFileSync(join(dir, filename), JSON.stringify({ username, algorithm: "pbkdf2-sha256", iterations: 600000, salt,
     hash: pbkdf2Sync(password, Buffer.from(salt, "hex"), 600000, 32, "sha256").toString("hex") }), { mode: 0o600 });
 }
+
+test("member and primary sessions have independent credentials and DDP identities", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "codexm-member-login-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  credentials(dir);
+  const username = "member-fixture";
+  const member = createHash("sha256").update(username).digest("hex");
+  mkdirSync(join(dir, "members"));
+  const filename = join("members", member + ".json");
+  credentials(dir, "member-password", username, filename);
+  const auth = new LocalAuth(dir, "https://localhost");
+  const adminSession = auth.session("codexm_session=" + await auth.login("fixture", "fixture-password", "admin"))!;
+  const memberCookie = "codexm_session=" + await auth.login(username, "member-password", "member");
+  const memberSession = auth.session(memberCookie)!;
+  let adminClosed = false;
+  auth.authenticate("admin", auth.ticket(adminSession), () => { adminClosed = true; });
+  auth.authenticate("member", auth.ticket(memberSession), () => {});
+  assert.equal(auth.identity("admin").principal, "owner");
+  assert.equal(auth.identity("member").principal, member);
+  assert.equal(new LocalAuth(dir, "https://localhost").principal(memberSession), member);
+  assert.throws(() => auth.authenticate("admin", auth.ticket(memberSession), () => {}));
+  assert.equal(adminClosed, true);
+  credentials(dir, "rotated-password", username, filename);
+  assert.equal(auth.session(memberCookie), null);
+  assert.throws(() => auth.identity("member"));
+  assert.equal(auth.principal(adminSession), "owner");
+});
 test("HTTPS password login gates tickets; rejects code bypass and revokes existing sessions on rotation", async () => {
   const dir = mkdtempSync(join(tmpdir(), "codexm-password-"));
   try {

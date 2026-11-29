@@ -114,7 +114,7 @@ func (w *WebChat) sendWebOnly(ctx context.Context, target *webConnection, r Requ
 	if automatic || p.Mode == "queue" {
 		draft := p.Thread
 		var err error
-		target, p.Thread, err = w.webDraftAccount(ctx, target, p.Thread)
+		target, p.Thread, err = w.webDraftAccount(ctx, target, p.Thread, p.Principal)
 		if err != nil {
 			return nil, err
 		}
@@ -189,7 +189,7 @@ func (w *WebChat) sendWebOnly(ctx context.Context, target *webConnection, r Requ
 
 // An empty native draft exists only in its creating server. If no input was
 // ever saved, a different login needs its own empty draft before the first send.
-func (w *WebChat) webDraftAccount(ctx context.Context, target *webConnection, id string) (*webConnection, string, error) {
+func (w *WebChat) webDraftAccount(ctx context.Context, target *webConnection, id, principal string) (*webConnection, string, error) {
 	home := config.Expand(w.c.Runtime.SharedCodexHome)
 	if _, err := catalog.Lookup(ctx, home, id); !errors.Is(err, sql.ErrNoRows) {
 		return target, id, nil
@@ -228,7 +228,7 @@ func (w *WebChat) webDraftAccount(ctx context.Context, target *webConnection, id
 	if err := w.verifyLogin(ctx, target); err != nil {
 		return target, id, err
 	}
-	replacement, err := w.createWebThread(ctx, target, draft.Cwd, draft.Project)
+	replacement, err := w.createWebThread(ctx, target, draft.Cwd, draft.Project, principal)
 	return target, replacement.ID, err
 }
 

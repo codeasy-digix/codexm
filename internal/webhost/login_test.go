@@ -1,12 +1,45 @@
 package webhost
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestMemberLoginLeavesPrimaryUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	if err := saveWebLogin(dir, "member-example", "fixture-password", true); err == nil {
+		t.Fatal("a member could be created before primary setup")
+	}
+	if err := saveLogin(dir, "primary-example", "fixture-password"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "login.json")
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveWebLogin(dir, "Primary-Example", "fixture-password", true); err == nil {
+		t.Fatal("a member could claim the primary user's name")
+	}
+	if err := saveWebLogin(dir, "member-example", "fixture-password", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveLogin(dir, "Member-Example", "other-password"); err == nil {
+		t.Fatal("the primary login could claim a member's name")
+	}
+	unchanged, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(original, unchanged) {
+		t.Fatal("member provisioning changed the primary login", err)
+	}
+	info, err := os.Stat(memberLoginPath(dir, "member-example"))
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("member credentials are not private", err)
+	}
+}
 
 func TestLoginIsPrivateHashedAndRotates(t *testing.T) {
 	dir := t.TempDir()

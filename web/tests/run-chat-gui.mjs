@@ -12,7 +12,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const source = dirname(root);
 const mode = process.env.CODEXM_WEB_TEST_MODE;
 const quota = mode === "quota";
-const webOnly = mode === "web-only" || mode === "workspace" || mode === "catalog" || mode === "terminal" || quota;
+const members = mode === "members";
+const webOnly = mode === "web-only" || mode === "workspace" || mode === "catalog" || mode === "terminal" || quota || members;
 const args = process.argv.slice(2);
 const options = {};
 for (let i = 0; i < args.length; i += 2) {
@@ -34,8 +35,8 @@ let fixture, fixtureExit, manifest;
 let mongo, mongoDirectory;
 let foreground;
 const children = new Set();
-function run(program, argv, env = process.env, cwd = source) {
-  const child = spawn(program, argv, { env, cwd, stdio: ["ignore", log.fd, log.fd] });
+function run(program, argv, env = process.env, cwd = source, input) {
+  const child = spawn(program, argv, { env, cwd, stdio: [input === undefined ? "ignore" : "pipe", log.fd, log.fd] });
   children.add(child);
   const done = new Promise((ok, fail) => {
     child.once("error", fail);
@@ -45,6 +46,10 @@ function run(program, argv, env = process.env, cwd = source) {
     });
   });
   done.catch(() => {}); // The fixture is awaited during cleanup.
+  if (input !== undefined) {
+    child.stdin.on("error", () => {}); // The subprocess exit records a failed login setup.
+    child.stdin.end(input + "\n");
+  }
   return { child, done };
 }
 async function waitFile(path) {
@@ -77,6 +82,7 @@ try {
   });
   fixture = started.child; fixtureExit = started.done;
   manifest = await waitFile(join(fixtureDir, "fixture.json"));
+  const env = { ...process.env, HOME: manifest.home, PATH: `${dirname(process.execPath)}:${process.env.PATH}` };
   if (options.mongod) {
     // Short private socket path also works when the Go fixture uses a long temp directory.
     mongoDirectory = await realpath(await mkdtemp("/tmp/codexm-mongo-"));
@@ -107,11 +113,29 @@ try {
     const nativeConfig = join(manifest.home, "shared", "config.toml");
     const settings = await readFile(nativeConfig, "utf8");
     if (!settings.includes("env_key='CODEXM_GUI_FIXTURE_KEY'")) throw new Error("unrecognized synthetic model configuration");
-    await writeFile(nativeConfig, settings.replace("env_key='CODEXM_GUI_FIXTURE_KEY'", "http_headers={Authorization='Bearer fixture-browser'}"), { mode: 0o600 });
+    const browserSettings = settings.replace("env_key='CODEXM_GUI_FIXTURE_KEY'", "http_headers={Authorization='Bearer fixture-browser'}");
+    await writeFile(nativeConfig, browserSettings, { mode: 0o600 });
+    if (members) {
+      const memberHome = join(manifest.state, "member-runtime", "first-browser-login");
+      await mkdir(memberHome, { recursive: true, mode: 0o700 });
+      await writeFile(join(memberHome, "config.toml"), browserSettings, { mode: 0o600 });
+    }
+  }
+  if (members) {
+    const loginFile = process.env.CODEXM_WEB_MEMBER_FIXTURE;
+    if (!isAbsolute(loginFile || "") || ((await lstat(loginFile)).mode & 0o077) !== 0)
+      throw new Error("a private member credential fixture is required");
+    const logins = JSON.parse(await readFile(loginFile, "utf8"));
+    for (const role of ["primary", "member"]) {
+      const login = logins[role];
+      if (typeof login?.username !== "string" || typeof login?.password !== "string")
+        throw new Error("invalid member credential fixture");
+      await run(options.binary, ["--config", manifest.config, "web", "user", "--username", login.username,
+        "--password-stdin", ...(role === "member" ? ["--member"] : [])], env, source, login.password).done;
+    }
   }
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
-  const env = { ...process.env, HOME: manifest.home, PATH: `${dirname(process.execPath)}:${process.env.PATH}` };
   const serviceArgs = ["--config", manifest.config, "web", ...(webOnly ? ["serve", "--web-only"] : []),
     "--bundle", options.bundle, "--port", String(port), "--no-open"];
   const service = run(options.binary, serviceArgs, env);
@@ -126,7 +150,7 @@ try {
     await new Promise(ok => setTimeout(ok, 500));
   }
   if (!webReady) throw new Error("isolated web service did not become ready");
-  const suite = quota ? "tests/quota.spec.ts" : mode === "workspace" ? "tests/workspace.spec.ts" :
+  const suite = members ? "tests/members.spec.ts" : quota ? "tests/quota.spec.ts" : mode === "workspace" ? "tests/workspace.spec.ts" :
     mode === "catalog" ? "tests/catalog-sync.spec.ts" : mode === "terminal" ? "tests/terminal.spec.ts" :
     webOnly ? "tests/web-only.spec.ts" : "tests/chat-gui.spec.ts";
   await run(process.execPath, [join(root, "node_modules/@playwright/test/cli.js"), "test", suite, "--output", join(output, "test-results")], {

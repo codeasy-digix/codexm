@@ -24,7 +24,8 @@ export function artifactRange(header: string, size: number): { start: number; en
   if (start < size && start <= end) return { start, end };
 }
 
-export async function serveArtifact(req: IncomingMessage, res: ServerResponse, state: string, auth: LocalAuth, bridge: BridgeClient) {
+export async function serveArtifact(req: IncomingMessage, res: ServerResponse, state: string, auth: LocalAuth, bridge: BridgeClient,
+  canAccess: (session: string, thread: string) => Promise<boolean>) {
   const finish = (code: number) => {
     if (code >= 400) {
       res.removeHeader("Content-Length");
@@ -46,6 +47,7 @@ export async function serveArtifact(req: IncomingMessage, res: ServerResponse, s
   if (!match) return finish(404);
   const [, thread, id] = match;
   if (chatIdFromPath("/chat/" + thread) !== thread || !fileID.test(id)) return finish(404);
+  if (!(await canAccess(session, thread))) return finish(404);
   let handle: FileHandle | undefined;
   try {
     const file = await bridge.call("web.artifact", { thread_id: thread, artifact_id: id }) as (ChatArtifact & { version: string }) | null;

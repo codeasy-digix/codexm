@@ -15,7 +15,10 @@ const commands: Entry[] = [
   { kind: "command", id: "exit", name: "exit", description: "현재 채팅의 웹 실행 연결 종료" },
 ];
 
-export function PromptEditor({ thread, account, draft, disabled, placeholder, suggestion, onChange, onCommand, onKeyDown }: {
+const ownerCommands = new Set(["goal", "plan", "review"]);
+
+export function PromptEditor({ admin, thread, account, draft, disabled, placeholder, suggestion, onChange, onCommand, onKeyDown }: {
+  admin: boolean;
   thread: string;
   account: string;
   draft: PromptDraft;
@@ -38,7 +41,7 @@ export function PromptEditor({ thread, account, draft, disabled, placeholder, su
   useEffect(() => { if (disabled) setRange(undefined); }, [disabled]);
 
   useEffect(() => {
-    if (!requested) return;
+    if (!admin || !requested) return;
     let closed = false;
     setAvailable([]);
     setStatus("loading");
@@ -46,12 +49,13 @@ export function PromptEditor({ thread, account, draft, disabled, placeholder, su
       if (!closed) { setAvailable(skills); setStatus("ready"); }
     }).catch(() => { if (!closed) setStatus("error"); });
     return () => { closed = true; };
-  }, [thread, account, requested]);
+  }, [admin, thread, account, requested]);
 
-  const showSkills = !!range && (range.prefix === "$" || range.search !== "");
+  const showSkills = admin && !!range && (range.prefix === "$" || range.search !== "");
   const standalone = range && !(draft.text.slice(0, range.start) + draft.text.slice(range.end)).trim();
   const entries: Entry[] = !range ? [] : [
     ...(range.prefix === "/" ? commands.filter(item => item.name.includes(range.search) &&
+      (admin || !ownerCommands.has(item.name)) &&
       !(item.name === "goal" && draft.goal) && !(item.name === "plan" && draft.plan) &&
       (item.name !== "exit" || standalone)) : []),
     ...(showSkills ? available.filter(skill => skill.name.toLowerCase().includes(range.search) &&
@@ -63,8 +67,8 @@ export function PromptEditor({ thread, account, draft, disabled, placeholder, su
   function updateRange(text: string, caret: number) {
     const next = composing.current ? undefined : promptMenuRange(text, caret);
     setCursor(0);
-    setRange(next);
-    if (next && (next.prefix === "$" || next.search)) setRequested(true);
+    setRange(!admin && next?.prefix === "$" ? undefined : next);
+    if (admin && next && (next.prefix === "$" || next.search)) setRequested(true);
   }
 
   function pick(item: Entry) {

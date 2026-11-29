@@ -16,8 +16,11 @@ const secret = () => randomBytes(32).toString("base64url");
 const derive = promisify(pbkdf2);
 const day = 24 * 60 * 60 * 1000;
 const sessionLifetime = 90 * day;
+export const webAdmin = "owner";
+const memberID = /^[0-9a-f]{64}$/;
+const usernamePattern = /^[A-Za-z0-9_.@-]{1,64}$/;
 type Login = { username: string; algorithm: string; iterations: number; salt: string; hash: string };
-type Session = { owner: string; expires: number; credential?: string };
+type Session = { owner: string; expires: number; credential?: string; principal?: string };
 export class LoginError extends Error {
   constructor(message: string, readonly status = 401) { super(message); }
 }
@@ -35,6 +38,7 @@ export class LocalAuth {
     readonly dir: string,
     readonly origin: string,
     private now = Date.now,
+    private readonly allowMembers = true,
   ) {
     const url = new URL(origin);
     this.secure = url.protocol === "https:";
@@ -62,8 +66,9 @@ export class LocalAuth {
     }
     if (!this.passwordEnabled()) this.rotateAccess();
   }
-  private loginRecord(): Login | null {
-    const filename = join(this.dir, "login.json");
+  private loginRecord(principal = webAdmin): Login | null {
+    if (principal !== webAdmin && (!this.allowMembers || !memberID.test(principal))) return null;
+    const filename = principal === webAdmin ? join(this.dir, "login.json") : join(this.dir, "members", principal + ".json");
     let text: string;
     try {
       const info = statSync(filename);
@@ -71,14 +76,14 @@ export class LocalAuth {
       text = readFileSync(filename, "utf8");
     } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; }
     const row = JSON.parse(text) as Login;
-    if (typeof row.username !== "string" || !/^[A-Za-z0-9_.@-]{1,64}$/.test(row.username) || row.algorithm !== "pbkdf2-sha256" || row.iterations !== 600000 || !/^[a-f0-9]{64}$/.test(row.salt) || !/^[a-f0-9]{64}$/.test(row.hash)) throw new Error("invalid web login configuration");
+    if (typeof row.username !== "string" || !usernamePattern.test(row.username) || row.algorithm !== "pbkdf2-sha256" || row.iterations !== 600000 || !/^[a-f0-9]{64}$/.test(row.salt) || !/^[a-f0-9]{64}$/.test(row.hash) ||
+        (principal !== webAdmin && digest(row.username.toLowerCase()) !== principal)) throw new Error("invalid web login configuration");
     return row;
   }
   passwordEnabled() { return !!this.loginRecord(); }
-  private credential() {
-    const row = this.loginRecord();
-    if (this.secure && !row) throw new Error("web login is unavailable");
-    return row ? digest(JSON.stringify(row)) : "";
+  private credential(principal = webAdmin) {
+    const row = this.loginRecord(principal);
+    return row ? digest(JSON.stringify(row)) : principal === webAdmin && !this.secure ? "" : undefined;
   }
   notificationScope() { return digest(this.origin + "\0" + this.credential()); }
   notificationOwner(session: string) {
@@ -87,7 +92,18 @@ export class LocalAuth {
     return row!.owner;
   }
   private validSession(session: Session | undefined) {
-    return !!session && session.expires > this.now() && (session.credential || "") === this.credential();
+    return !!session && session.expires > this.now() && (session.credential || "") === this.credential(session.principal);
+  }
+  principal(session: string) {
+    const row = this.sessions.get(session);
+    if (!this.validSession(row)) throw new LoginError("로그인이 필요합니다.");
+    return row!.principal ?? webAdmin;
+  }
+  identity(connection: string) {
+    const row = this.connections.get(connection);
+    const session = row && this.sessions.get(row.session);
+    if (!this.validSession(session)) throw new LoginError("로그인이 필요합니다.");
+    return { browser: session!.owner, principal: session!.principal ?? webAdmin };
   }
   private throttle(remote: string) {
     const now = this.now();
@@ -101,15 +117,18 @@ export class LocalAuth {
   }
   async login(username: unknown, password: unknown, remote: string) {
     this.throttle(remote);
-    const row = this.loginRecord();
+    const admin = this.loginRecord();
     const denied = () => new LoginError("아이디 또는 비밀번호가 올바르지 않습니다.");
-    if (!row || typeof username !== "string" || typeof password !== "string" || username.length > 64 || Buffer.byteLength(password) > 1024) throw denied();
+    if (!admin || typeof username !== "string" || !usernamePattern.test(username) || typeof password !== "string" || Buffer.byteLength(password) > 1024) throw denied();
+    const principal = username === admin.username ? webAdmin : digest(username.toLowerCase());
+    const row = principal === webAdmin ? admin : this.loginRecord(principal) ?? admin;
     if (this.inFlight >= 2) throw new LoginError("로그인 요청이 처리 중입니다. 잠시 후 다시 시도하세요.", 429);
     this.inFlight++;
     try {
       const hash = await derive(password, Buffer.from(row.salt, "hex"), row.iterations, 32, "sha256");
-      if (!timingSafeEqual(hash, Buffer.from(row.hash, "hex")) || !timingSafeEqual(Buffer.from(digest(username)), Buffer.from(digest(row.username))) || digest(JSON.stringify(row)) !== this.credential()) throw denied();
-      return this.createSession();
+      const credential = digest(JSON.stringify(row));
+      if (!timingSafeEqual(hash, Buffer.from(row.hash, "hex")) || !timingSafeEqual(Buffer.from(digest(username)), Buffer.from(digest(row.username))) || credential !== this.credential(principal)) throw denied();
+      return this.createSession(principal, credential);
     } finally { this.inFlight--; }
   }
   cookie(token: string, expire = false) {
@@ -161,7 +180,7 @@ export class LocalAuth {
     unlinkSync(join(this.dir, "access"));
     return this.createSession();
   }
-  private createSession() {
+  private createSession(principal = webAdmin, credential = this.credential(principal)) {
     const now = this.now(), cookie = secret();
     for (const [key, s] of this.sessions)
       if (!this.validSession(s)) this.sessions.delete(key);
@@ -170,7 +189,8 @@ export class LocalAuth {
     this.sessions.set(digest(cookie), {
       owner: secret(),
       expires: now + sessionLifetime,
-      credential: this.credential(),
+      credential,
+      principal,
     });
     this.save();
     return cookie;
@@ -223,6 +243,11 @@ export class LocalAuth {
     this.tickets.delete(key);
     if (!row || row.expires <= this.now() || !this.validSession(this.sessions.get(row.session)))
       throw new Error("접속 인증이 만료되었습니다.");
+    const prior = this.connections.get(connection);
+    if (prior && prior.session !== row.session) {
+      prior.close();
+      throw new Error("다시 연결해 주세요.");
+    }
     this.connections.set(connection, { session: row.session, close });
     return this.require(connection);
   }

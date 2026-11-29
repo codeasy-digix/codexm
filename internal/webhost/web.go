@@ -100,6 +100,7 @@ func Command(ctx context.Context, c config.Config, self string, args []string, o
 	webOnly := f.Bool("web-only", false, "handle only conversations owned by the web app")
 	username := f.String("username", "", "web login username (web user)")
 	passwordStdin := f.Bool("password-stdin", false, "read web password from stdin (web user)")
+	member := f.Bool("member", false, "create or update a separate web member (web user)")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -111,9 +112,9 @@ func Command(ctx context.Context, c config.Config, self string, args []string, o
 	}
 	state := filepath.Join(c.StateDir(), "web")
 	if action == "user" {
-		return configureLogin(state, *username, *passwordStdin, out)
+		return configureLogin(state, *username, *passwordStdin, *member, out)
 	}
-	if *username != "" || *passwordStdin {
+	if *username != "" || *passwordStdin || *member {
 		return errors.New("login options require codexm web user")
 	}
 	if *webOnly && action != "start" && action != "serve" {

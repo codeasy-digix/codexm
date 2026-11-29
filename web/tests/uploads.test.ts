@@ -17,7 +17,7 @@ test("uploads stream only from authenticated same-origin requests into a private
       res.writeHead(403).end();
       return;
     }
-    void serveUpload(req, res, state, auth);
+    void serveUpload(req, res, state, auth, async () => true);
   });
   try {
     server.listen(0, "127.0.0.1");

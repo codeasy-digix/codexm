@@ -87,14 +87,14 @@ export function FileLink({ thread, file, preview = false, label, alt }: {
 
 export function ChatFiles({ thread, files, loading, error: loadError, onRegistered, onClose }: {
   thread: string; files: ChatArtifact[]; loading: boolean; error?: string;
-  onRegistered(files: ChatArtifact[]): void; onClose(): void;
+  onRegistered?(files: ChatArtifact[]): void; onClose(): void;
 }) {
   const [path, setPath] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function register(event: React.FormEvent) {
     event.preventDefault();
-    if (busy || !path.trim()) return;
+    if (!onRegistered || busy || !path.trim()) return;
     setBusy(true);
     setError("");
     try {
@@ -112,7 +112,7 @@ export function ChatFiles({ thread, files, loading, error: loadError, onRegister
       </li>)}
     </ul> : loading ? <p role="status">파일을 찾는 중…</p> : loadError ? null : <p className="muted">등록된 파일이 없습니다.</p>}
     {loadError && <p role="alert" className="inline-error">{loadError}</p>}
-    <form className="dialog-form" onSubmit={event => void register(event)}>
+    {onRegistered ? <form className="dialog-form" onSubmit={event => void register(event)}>
       <label>작업 폴더 기준 파일 경로
         <input value={path} onChange={event => setPath(event.target.value)} placeholder="예: output/report.html" maxLength={4096} required />
       </label>
@@ -121,6 +121,6 @@ export function ChatFiles({ thread, files, loading, error: loadError, onRegister
         <button type="button" disabled={busy} onClick={onClose}>닫기</button>
         <button className="primary" disabled={busy || !path.trim()}>{busy ? "등록 중…" : "파일 등록"}</button>
       </div>
-    </form>
+    </form> : <div className="button-row"><button type="button" onClick={onClose}>닫기</button></div>}
   </Modal>;
 }

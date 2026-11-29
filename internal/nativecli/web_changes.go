@@ -57,7 +57,7 @@ func (w *WebChat) change(ctx context.Context, c *webConnection, r Request, p web
 		if w.loginChanged(c) {
 			return nil, errWebLoginDraining
 		}
-		thread, err := w.createWebThread(ctx, c, p.Cwd, p.Project)
+		thread, err := w.createWebThread(ctx, c, p.Cwd, p.Project, p.Principal)
 		if err != nil {
 			return nil, err
 		}
@@ -102,7 +102,7 @@ func (w *WebChat) change(ctx context.Context, c *webConnection, r Request, p web
 	case "web.rename":
 		return w.renameWebChat(ctx, c, p)
 	case "web.fork":
-		return w.forkWebChat(ctx, c, p.Thread)
+		return w.forkWebChat(ctx, c, p.Thread, p.Principal)
 	case "web.review", "web.compact":
 		return w.runWebCommand(ctx, c, r.Method, p)
 	}
@@ -173,16 +173,26 @@ func (w *WebChat) change(ctx context.Context, c *webConnection, r Request, p web
 	return nil, errors.New("unsupported web mutation")
 }
 
-func (w *WebChat) createWebThread(ctx context.Context, c *webConnection, directory, project string) (WebThread, error) {
-	cwd, err := webDirectory(directory)
-	if err != nil {
-		return WebThread{}, err
+func (w *WebChat) createWebThread(ctx context.Context, c *webConnection, directory, project, principal string) (WebThread, error) {
+	args := map[string]any{"historyMode": "paginated"}
+	var member string
+	if principal != "" && principal != webPrimaryUser {
+		member = principal
+		if err := w.memberThreadArgs(ctx, c, member, args); err != nil {
+			return WebThread{}, err
+		}
+	} else {
+		cwd, err := webDirectory(directory)
+		if err != nil {
+			return WebThread{}, err
+		}
+		args["cwd"] = cwd
 	}
-	args := map[string]any{"cwd": cwd, "historyMode": "paginated"}
 	if project != "" {
 		args["projectId"] = project
 	}
 	var result struct {
+		webMemberPermissions
 		Thread WebThread `json:"thread"`
 		Model  string    `json:"model"`
 		Effort string    `json:"reasoningEffort"`
@@ -190,6 +200,13 @@ func (w *WebChat) createWebThread(ctx context.Context, c *webConnection, directo
 	if err := c.client.Call(ctx, "thread/start", args, &result); err != nil {
 		return WebThread{}, err
 	}
+	if !result.verified(member) {
+		return WebThread{}, errWebMemberPermissions
+	}
+	if err := keepWebThreadOwner(w.c, result.Thread.ID, principal); err != nil {
+		return WebThread{}, err
+	}
+	c.rememberMember(result.Thread.ID, member)
 	w.rememberAccount(result.Thread.ID, c.account)
 	result.Thread.Account = c.account
 	if result.Thread.Model == "" {
@@ -246,6 +263,13 @@ func (w *WebChat) send(ctx context.Context, c *webConnection, r Request, p webPa
 	}
 	if err := normalizeWebPrompt(&p); err != nil {
 		return nil, err
+	}
+	member, err := webThreadMember(w.c, p.Thread)
+	if err != nil {
+		return nil, err
+	}
+	if member != "" && (p.Goal || p.Plan || len(p.SkillIDs) > 0 || p.GUIHandoff || p.SwitchAccount || p.Mode == "relay") {
+		return nil, errWebMemberPermissions
 	}
 	if p.Mode == "relay" {
 		return w.relayWebInput(ctx, c, r, p)
@@ -378,6 +402,9 @@ func (w *WebChat) sendToWriter(ctx context.Context, c *webConnection, r Request,
 }
 
 func (w *WebChat) deliverWebInput(ctx context.Context, owner *webInputOwner, c *webConnection, r Request, p webParams) (any, error) {
+	if err := w.verifyMemberWriter(p.Thread, owner); err != nil {
+		return nil, err
+	}
 	probe, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	automatic := p.Mode == "immediate" && p.Turn == ""

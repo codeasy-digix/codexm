@@ -1,0 +1,165 @@
+package nativecli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+
+	"github.com/codeasy-digix/codexm/internal/config"
+)
+
+const webMemberProfile = "codexm-web-member"
+const webMemberSlot = ":web-member"
+
+type webMemberPermissions struct {
+	ApprovalPolicy          string
+	ActivePermissionProfile *struct{ ID string }
+}
+
+var errWebMemberPermissions = errors.New("회원 채팅의 실행 권한을 확인할 수 없습니다.")
+
+func webMemberRuntimeHome(c config.Config, account string) string {
+	return filepath.Join(c.StateDir(), "web", "member-runtime", account)
+}
+
+func prepareWebMemberHome(c config.Config, account string) (string, error) {
+	home := webMemberRuntimeHome(c, account)
+	shared := config.Expand(c.Runtime.SharedCodexHome)
+	login := shared
+	if account != "default" {
+		login = filepath.Join(config.Expand(c.Runtime.AccountsDir), account)
+	}
+	if err := os.MkdirAll(home, 0700); err != nil {
+		return "", err
+	}
+	if fi, err := os.Lstat(home); err != nil || !fi.IsDir() || fi.Mode().Perm()&0077 != 0 {
+		return "", errWebMemberPermissions
+	}
+	link := func(dst, src string) error {
+		path := filepath.Join(home, dst)
+		if existing, err := os.Readlink(path); err == nil && existing == src {
+			return nil
+		}
+		return os.Symlink(src, path)
+	}
+	// Share the storage used by the official index, writer arbitration and
+	// selected login. The member server has its own config, skills and global
+	// instructions. Link the auth lock as well as the file so refreshes use
+	// the original credential document and serialization.
+	for _, name := range []string{"sessions", "archived_sessions", "thread-writer-locks", "attachments"} {
+		src := filepath.Join(shared, name)
+		if err := os.MkdirAll(src, 0700); err != nil {
+			return "", err
+		}
+		if err := link(name, src); err != nil {
+			return "", err
+		}
+	}
+	for _, name := range []string{"auth.json", "auth.lock"} {
+		if err := link(name, filepath.Join(login, name)); err != nil {
+			return "", err
+		}
+	}
+	return home, nil
+}
+
+func (c *webConnection) rememberMember(thread, member string) {
+	if member == "" {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.memberThreads == nil {
+		c.memberThreads = make(map[string]string)
+	}
+	c.memberThreads[thread] = member
+}
+
+func (c *webConnection) memberVerified(thread, member string) bool {
+	if member == "" {
+		return true
+	}
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.memberThreads[thread] == member
+}
+
+func (w *WebChat) verifyMemberWriter(thread string, owner *webInputOwner) error {
+	member, err := webThreadMember(w.c, thread)
+	if err != nil {
+		return err
+	}
+	if member != "" && (owner == nil || !owner.web.memberVerified(thread, member)) {
+		return errWebMemberPermissions
+	}
+	return nil
+}
+
+func (p webMemberPermissions) verified(member string) bool {
+	return member == "" || (p.ApprovalPolicy == "never" &&
+		p.ActivePermissionProfile != nil && p.ActivePermissionProfile.ID == webMemberProfile)
+}
+
+func (w *WebChat) memberThreadArgs(ctx context.Context, c *webConnection, member string, args map[string]any) error {
+	if member == "" {
+		return nil
+	}
+	if !w.webOnly || !c.memberRuntime || !webMemberID.MatchString(member) {
+		return errWebMemberPermissions
+	}
+	cwd := filepath.Join(w.c.StateDir(), "web", "member-work", member)
+	if err := os.MkdirAll(cwd, 0700); err != nil {
+		return err
+	}
+	// Thread-level overrides keep the web member on the official runtime and
+	// default login without inheriting owner-side tools, hooks or instructions.
+	var settings struct {
+		Config struct {
+			MCP map[string]json.RawMessage `json:"mcp_servers"`
+		}
+		Layers []struct {
+			Config struct {
+				MCP map[string]json.RawMessage `json:"mcp_servers"`
+			}
+		}
+	}
+	if err := c.client.Call(ctx, "config/read", map[string]any{"cwd": cwd, "includeLayers": true}, &settings); err != nil {
+		return errWebMemberPermissions
+	}
+	disabled := make(map[string]any)
+	disable := func(names map[string]json.RawMessage) {
+		for name := range names {
+			disabled[name] = map[string]bool{"enabled": false}
+		}
+	}
+	disable(settings.Config.MCP)
+	for _, layer := range settings.Layers {
+		disable(layer.Config.MCP)
+	}
+	args["cwd"], args["permissions"], args["approvalPolicy"] = cwd, webMemberProfile, "never"
+	args["config"] = map[string]any{
+		"project_doc_max_bytes":       0,
+		"include_environment_context": false,
+		"web_search":                  "disabled",
+		"skills":                      map[string]bool{"include_instructions": false},
+		"mcp_servers":                 disabled,
+		"features": map[string]bool{
+			"apps": false, "plugins": false, "computer_use": false, "hooks": false, "goals": false,
+			"shell_tool": false, "unified_exec": false, "view_image": false,
+			"multi_agent": false, "multi_agent_v2": false, "memories": false,
+			"code_mode": false, "code_mode_host": false, "request_permissions_tool": false,
+		},
+		"permissions": map[string]any{
+			webMemberProfile: map[string]any{
+				"filesystem": map[string]string{":minimal": "read", cwd: "read"},
+				"network":    map[string]bool{"enabled": false},
+			},
+		},
+	}
+	return nil
+}

@@ -35,6 +35,7 @@ export const bridgeContract = {
     { name: "web.historyPage", mutation: false, model: false },
     { name: "web.dispatchQueued", mutation: false, model: false },
     { name: "web.catalogIndex", mutation: false, model: false },
+    { name: "web.legacyThreads", mutation: false, model: false },
     { name: "web.directories", mutation: false, model: false },
     { name: "web.skills", mutation: false, model: false },
     { name: "web.artifacts", mutation: false, model: false },

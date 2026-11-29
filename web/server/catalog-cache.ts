@@ -8,6 +8,7 @@ type IndexPage = { revision: string; rows: Row[]; meta?: Metadata; nextCursor?: 
 type Manifest = { _id: "current"; generation: string; meta: Metadata; pages: number; digest: string };
 type Chunk = { _id: string; generation: string; index: number; rows: Row[] };
 type Index = { meta: Metadata; rows: Row[]; pinned: ChatThread[]; digest: string };
+type CatalogScope = { id: string; owns: (id: string) => boolean; metadata?: Metadata };
 const refreshCooldownMs = 12_000;
 
 function assemble(meta: Metadata, chunks: Row[][], digest: string): Index {
@@ -24,7 +25,7 @@ function queryString(params: Record<string, unknown>, key: string, max: number) 
   return value;
 }
 
-export function catalogPage(index: Index, params: Record<string, unknown>): Catalog {
+export function catalogPage(index: Index, params: Record<string, unknown>, scope?: CatalogScope): Catalog {
   const project = queryString(params, "project_id", 256);
   const cwd = queryString(params, "cwd", 4096);
   const search = queryString(params, "search", 500).toLowerCase().trim();
@@ -34,7 +35,7 @@ export function catalogPage(index: Index, params: Record<string, unknown>): Cata
   if (typeof archived !== "boolean" || typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100) {
     throw new Error("잘못된 채팅 목록 조회 조건입니다.");
   }
-  const query = createHash("sha256").update(JSON.stringify([project, cwd, search, archived])).digest("hex");
+  const query = createHash("sha256").update(JSON.stringify([scope?.id ?? "", project, cwd, search, archived])).digest("hex");
   let after: { q: string; at: number; id: string } | undefined;
   if (cursor) {
     try {
@@ -44,14 +45,16 @@ export function catalogPage(index: Index, params: Record<string, unknown>): Cata
     } catch { throw new Error("목록 위치가 바뀌었습니다. 목록을 다시 불러와 주세요."); }
   }
   const matching = index.rows.filter(({ thread, nativeProject }) =>
-    Boolean(thread.archived) === archived && (!project || project === thread.projectId || project === nativeProject) &&
+    (!scope || scope.owns(thread.id)) && Boolean(thread.archived) === archived &&
+    (!project || project === thread.projectId || project === nativeProject) &&
     (!cwd || cwd === thread.cwd) && (!search || `${thread.name ?? ""} ${thread.preview ?? ""}`.toLowerCase().includes(search)));
   const offset = after ? matching.findIndex(row => row.at < after.at || (row.at === after.at && row.thread.id > after.id)) : 0;
   const page = offset < 0 ? [] : matching.slice(offset, offset + limit);
   const last = page.at(-1);
   const nextCursor = last && offset + page.length < matching.length
     ? Buffer.from(JSON.stringify({ q: query, at: last.at, id: last.thread.id })).toString("base64url") : null;
-  return { ...index.meta, threads: page.map(({ thread }) => thread), pinned: index.pinned, total: matching.length, nextCursor };
+  return { ...(scope?.metadata ?? index.meta), threads: page.map(({ thread }) => thread),
+    pinned: scope ? index.pinned.filter(thread => scope.owns(thread.id)) : index.pinned, total: matching.length, nextCursor };
 }
 
 // The manifest becomes visible after every chunk has been journaled. Failed
@@ -81,11 +84,11 @@ export class ChatCatalogCache {
     })().catch(() => {});
   }
 
-  async read(params: Record<string, unknown>) {
+  async read(params: Record<string, unknown>, scope?: CatalogScope) {
     await this.hydrate();
     if (!this.index) await this.refresh();
     if (!this.index) throw new Error("채팅 목록을 불러올 수 없습니다.");
-    return catalogPage(this.index, params);
+    return catalogPage(this.index, params, scope);
   }
 
   refresh(force = false): Promise<void> {

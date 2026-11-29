@@ -169,8 +169,9 @@ export function App() {
       setOpened(chat);
       setAccount(chat.account || "default");
       if (chat.archived) { setSection("archived"); setProject(""); }
-    }).catch(() => {
-      if (current) setOpenError("채팅을 불러오지 못했습니다.");
+    }).catch((reason: { error?: string }) => {
+      if (current) setOpenError(reason?.error === "chat_not_found"
+        ? "이 주소의 채팅을 찾을 수 없습니다." : "채팅을 불러오지 못했습니다.");
     });
     return () => { current = false; };
   }, [access.online, threadId, selected, openAttempt]);
@@ -348,7 +349,7 @@ export function App() {
         <button aria-label="고정" aria-pressed={section==="pinned"} onClick={()=>filter("pinned")}><span aria-hidden="true">◇</span>고정 <small>{catalog?.pinned.length||0}</small></button>
         <button aria-pressed={section==="archived"} onClick={()=>filter("archived")}><span aria-hidden="true">▤</span>보관함</button>
       </nav>
-      {section === "chats" && <div className="project-filter">
+      {access.admin && section === "chats" && <div className="project-filter">
         <select aria-label="프로젝트 필터" value={project} disabled={!catalog} onChange={e => setProject(e.target.value)}>
           <option value="">전체 프로젝트</option>
           {projects.map(p => <option key={p.id} value={p.id}>
@@ -377,9 +378,9 @@ export function App() {
       <header className="chat-header"><button className="menu-toggle" type="button"
         aria-label={desktop ? (sidebarOpen ? "채팅 목록 접기" : "채팅 목록 열기") : (sidebarOpen ? "메뉴 닫기" : "메뉴 열기")}
         aria-controls="chat-sidebar" aria-expanded={sidebarOpen} aria-keyshortcuts={`${platformModifier}+B`}
-        title={`채팅 목록 · ${sidebarShortcut}`} onClick={toggleSidebar}>☰</button><div className="chat-heading"><h1>{chat?chatTitle(chat):"새로운 작업"}</h1><small>{chat?.cwd||"로컬 채팅 · 내 프로젝트"}</small></div>
+        title={`채팅 목록 · ${sidebarShortcut}`} onClick={toggleSidebar}>☰</button><div className="chat-heading"><h1>{chat?chatTitle(chat):"새로운 작업"}</h1>{access.admin && <small>{chat?.cwd||"로컬 채팅 · 내 프로젝트"}</small>}</div>
         <div className={`chat-header-controls${chat && !isArchived ? " has-turn-settings" : ""}`}>
-          <div className="account-header">
+          {access.admin && <div className="account-header">
             <div className="account-actions-row">
               {(!threadId || selected) && <AccountLimits key={account} account={account} />}
               <select className="account-select" aria-label="이번에 사용할 계정" title={account === "default" ? defaultLabel : account} value={account} disabled={!!threadId && !selected} onChange={e => {
@@ -388,7 +389,7 @@ export function App() {
                 setAccount(name);
               }}><option value="default">{defaultLabel}</option>{accounts.map(a=><option key={a.name} value={a.name}>{a.name}</option>)}</select>
             </div>
-          </div>
+          </div>}
           {chat && !isArchived && <TurnSettings
             key={composerKey}
             chat={chat}
@@ -408,7 +409,7 @@ export function App() {
           disabled={!canOpenTerminal} onClick={toggleTerminal}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" aria-hidden="true">
             <rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3m5 0h5"/>
           </svg></button>}
-        {chat&&<div className="chat-menu"><button aria-label="채팅 메뉴" aria-expanded={menu} onClick={()=>setMenu(!menu)}>···</button>{menu&&<div className="popover" role="menu"><button role="menuitem" onClick={()=>openDialog({kind:"files",chat})}>채팅 파일</button><button role="menuitem" onClick={()=>openDialog({kind:"move",chat:{...chat}})}>프로젝트로 이동</button><button role="menuitem" className="danger" onClick={()=>openDialog({kind:"delete",chat:{...chat}})}>영구 삭제</button></div>}</div>}
+        {chat&&<div className="chat-menu"><button aria-label="채팅 메뉴" aria-expanded={menu} onClick={()=>setMenu(!menu)}>···</button>{menu&&<div className="popover" role="menu"><button role="menuitem" onClick={()=>openDialog({kind:"files",chat})}>채팅 파일</button>{access.admin && <button role="menuitem" onClick={()=>openDialog({kind:"move",chat:{...chat}})}>프로젝트로 이동</button>}<button role="menuitem" className="danger" onClick={()=>openDialog({kind:"delete",chat:{...chat}})}>영구 삭제</button></div>}</div>}
       </header>
       {!access.online && <div className="banner connection-banner" role="status">
         {access.message || "서버 연결을 복구하는 중…"}
@@ -446,6 +447,7 @@ export function App() {
         <p className="external-request-note" role="status">이 채팅을 열어 둔 Codex 앱이나 CLI에서 응답해 주세요.</p>}
       {chat&&!isArchived&&<Composer
         key={chat.id}
+        admin={access.admin}
         chat={chat}
         online={access.online}
         account={account}
@@ -494,13 +496,13 @@ export function App() {
       }} />
       : dialog?.kind === "files" ? dialog.chat.id === selected?.id && <ChatFiles
       key={dialog.chat.id} thread={dialog.chat.id} files={fileState.files} loading={fileState.loading}
-      error={fileState.error} onRegistered={fileState.registered} onClose={() => setDialog(null)} />
+      error={fileState.error} onRegistered={access.admin ? fileState.registered : undefined} onClose={() => setDialog(null)} />
       : dialog?.kind === "gui-quit" ? <GUIQuitDialog onClose={() => setDialog(null)} onStopped={() => {
       setDialog(null);
       setNotice("Codex GUI를 종료했습니다. 채팅과 계정을 선택해 작업을 이어갈 수 있습니다.");
       void chatState.refresh();
       void catalogState.refresh();
-    }} /> : dialog?.kind === "settings" ? <WorkspaceSettings theme={theme} onTheme={setTheme}
+    }} /> : dialog?.kind === "settings" ? <WorkspaceSettings admin={access.admin} theme={theme} onTheme={setTheme}
       thread={selected?.id} accounts={accounts} onClose={() => setDialog(null)}
       shortcuts={{
         bindings: shortcuts, models: modelState.models, modelsLoading: modelState.loading,
@@ -510,10 +512,10 @@ export function App() {
       onClose={() => { if (!formBusy) setDialog(null); }}>
       <form className="dialog-form" onSubmit={e=>void submitDialog(e)}>
         {"chat"in dialog&&<p className="dialog-chat-title">{chatTitle(dialog.chat)}</p>}
-        {(dialog.kind==="new"||dialog.kind==="move")&&<label>프로젝트<select aria-label="프로젝트" value={formProject} onChange={e=>{setFormProject(e.target.value);const chosen=projects.find(p=>p.id===e.target.value);if(chosen?.roots[0])setFormPath(chosen.roots[0].path);}}><option value="">프로젝트 없음</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
-        {dialog.kind==="new"&&<label>채팅을 시작할 계정<select value={formAccount} onChange={e=>setFormAccount(e.target.value)}><option value="default">{defaultLabel}</option>{accounts.map(candidate=><option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}</select></label>}
+        {access.admin&&(dialog.kind==="new"||dialog.kind==="move")&&<label>프로젝트<select aria-label="프로젝트" value={formProject} onChange={e=>{setFormProject(e.target.value);const chosen=projects.find(p=>p.id===e.target.value);if(chosen?.roots[0])setFormPath(chosen.roots[0].path);}}><option value="">프로젝트 없음</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+        {access.admin&&dialog.kind==="new"&&<label>채팅을 시작할 계정<select value={formAccount} onChange={e=>setFormAccount(e.target.value)}><option value="default">{defaultLabel}</option>{accounts.map(candidate=><option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}</select></label>}
         {dialog.kind==="project"&&<label>프로젝트 이름<input value={formName} onChange={e=>setFormName(e.target.value)} placeholder="폴더 이름 사용" maxLength={200}/></label>}
-        {(dialog.kind==="new"||dialog.kind==="project") && <FolderPicker value={formPath} onChange={setFormPath} />}
+        {access.admin&&(dialog.kind==="new"||dialog.kind==="project") && <FolderPicker value={formPath} onChange={setFormPath} />}
         {dialog.kind==="move"&&<p className="muted">채팅의 프로젝트 소속을 변경합니다. 작업 폴더와 파일을 옮기지는 않습니다.</p>}
         {dialog.kind==="archive"&&<p>{dialog.chat.archived?"채팅을 일반 목록으로 복원합니다.":"진행 중인 작업과 하위 채팅이 중단될 수 있습니다. 채팅을 보관할까요?"}</p>}
         {dialog.kind==="delete"&&<p className="danger">이 채팅과 하위 대화를 영구 삭제합니다. 되돌릴 수 없습니다.</p>}

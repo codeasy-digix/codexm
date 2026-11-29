@@ -12,6 +12,7 @@ import {
 } from "../contracts/web";
 
 type Props = {
+  admin: boolean;
   chat: ChatThread;
   online: boolean;
   account: string;
@@ -30,7 +31,7 @@ type Props = {
 type SendMode = "immediate" | "relay" | "queue";
 type Handoff = { mode: "relay" | "immediate"; turn?: string };
 
-export function Composer({ chat, online, account, history, liveTurn, observedTurn, models, selection, onCommand, onSent, pendingAccountChange, switchAccount, suggestion }: Props) {
+export function Composer({ admin, chat, online, account, history, liveTurn, observedTurn, models, selection, onCommand, onSent, pendingAccountChange, switchAccount, suggestion }: Props) {
   const queueModifier = queueModifierForPlatform(navigator.platform);
   const queueShortcut = queueModifier === "Meta" ? "⌘Enter" : "Ctrl+Enter";
   const [draft, setDraft] = useState(() => readPromptDraft(chat.id));
@@ -61,10 +62,10 @@ export function Composer({ chat, online, account, history, liveTurn, observedTur
   refresh.current = onSent;
   const external = history?.thread.externalOwner;
   const delivery = history?.delivery;
-  const guiOwned = external && (delivery?.gui || delivery?.state === "relay");
+  const guiOwned = admin && external && (delivery?.gui || delivery?.state === "relay");
   const canRelayHere = guiOwned && delivery?.state === "relay";
-  const canTransfer = !!history?.guiHandoffAvailable;
-  const canRelay = canRelayHere || !guiOwned && canTransfer;
+  const canTransfer = admin && !!history?.guiHandoffAvailable;
+  const canRelay = admin && (canRelayHere || !guiOwned && canTransfer);
   const canDirect = !guiOwned && (!external || switchAccount || delivery?.state === "idle" || delivery?.state === "ready");
   const enterMode = guiOwned && !switchAccount ? "relay" : "immediate";
   const plainMessage = !draft.goal && !draft.plan && draft.skills.length === 0;
@@ -299,7 +300,7 @@ export function Composer({ chat, online, account, history, liveTurn, observedTur
         event.currentTarget.value = "";
         void addUploads(files);
       }} />
-      <PromptEditor thread={chat.id} account={account} draft={draft} disabled={busy}
+      <PromptEditor admin={admin} thread={chat.id} account={account} draft={draft} disabled={busy}
         onChange={next => { if (!inFlight.current) save(next); }} suggestion={active || relayID ? undefined : suggestion}
         onCommand={onCommand}
         placeholder={active ? "현재 작업에 개입하거나 다음 요청을 큐에 추가하세요" : "Codex에게 요청하세요"}
@@ -322,11 +323,11 @@ export function Composer({ chat, online, account, history, liveTurn, observedTur
             onClick={() => void send("queue")} disabled={sendDisabled || relayingDraft}>
             {action === "queue" ? "큐에 추가 중…" : "큐에 추가"}
           </button>
-          <button className={guiOwned && canRelayHere ? "primary" : undefined} aria-busy={action === "relay" || (!!relayID && relayHandoff !== "web")}
+          {admin && <button className={guiOwned && canRelayHere ? "primary" : undefined} aria-busy={action === "relay" || (!!relayID && relayHandoff !== "web")}
             aria-keyshortcuts={enterMode === "relay" && canRelayHere ? "Enter" : undefined}
             onClick={() => chooseDelivery("relay")} disabled={sendDisabled || !!relayID || !canRelay || !plainMessage}>
             {action === "relay" || (relayID && relayHandoff !== "web") ? "중계 중…" : "GUI 중계"}
-          </button>
+          </button>}
           <button className={canDirect ? "primary" : undefined} aria-busy={action === "immediate" || relayHandoff === "web"}
             aria-keyshortcuts={canDirect ? "Enter" : undefined}
             onClick={() => chooseDelivery("immediate")} disabled={sendDisabled || !!relayID || !(canDirect || guiOwned && canTransfer)}>

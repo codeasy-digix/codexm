@@ -140,13 +140,21 @@ func (w *WebChat) thread(ctx context.Context, id string) (*WebThread, error) {
 		if account == "" {
 			return nil, nil
 		}
+		member, err := webThreadMember(w.c, id)
+		if err != nil {
+			return nil, err
+		}
+		slot := account
+		if member != "" {
+			slot = webMemberSlot
+		}
 		w.mu.Lock()
-		existing := w.connections[account] != nil
+		existing := w.connections[slot] != nil
 		w.mu.Unlock()
 		if !existing {
 			return nil, nil
 		}
-		connection, err := w.connection(ctx, account)
+		connection, err := w.chatConnection(ctx, account, member != "")
 		if err != nil {
 			return nil, err
 		}

@@ -130,6 +130,9 @@ func (w *WebChat) resumeNativeQueue(ctx context.Context, target *webConnection, 
 		return err
 	}
 	defer owner.release()
+	if err := w.verifyMemberWriter(id, owner); err != nil {
+		return err
+	}
 	delivery, err := owner.delivery(ctx, id)
 	if err != nil || delivery.State == "ready" || delivery.State == "waiting" {
 		return err
@@ -166,7 +169,7 @@ func queueLoginKey(c *webConnection) string {
 
 func (w *WebChat) enqueueWebInput(ctx context.Context, target *webConnection, r Request, p webParams) (any, error) {
 	var gui *guiOwner
-	if !p.SwitchAccount && !p.Goal && !p.Plan && len(p.SkillIDs) == 0 {
+	if !webMemberID.MatchString(p.Principal) && !p.SwitchAccount && !p.Goal && !p.Plan && len(p.SkillIDs) == 0 {
 		gui = w.guiInputOwner(ctx, p.Thread, target.process.PID)
 	}
 	if gui == nil {
@@ -400,7 +403,11 @@ func (w *WebChat) advanceOwnedQueue(ctx context.Context, id string) error {
 	if next.GUIWriter != nil {
 		account = "default" // Only submits to the native queue. The GUI owns execution and its login.
 	}
-	target, err := w.connection(ctx, account)
+	member, err := webThreadMember(w.c, id)
+	if err != nil {
+		return w.noteQueueWait(id, q, index, err)
+	}
+	target, err := w.chatConnection(ctx, account, member != "")
 	if err != nil {
 		return w.noteQueueWait(id, q, index, err)
 	}
@@ -490,6 +497,9 @@ func (w *WebChat) checkQueuedGoal(ctx context.Context, target *webConnection, id
 }
 
 func (w *WebChat) startQueuedInput(ctx context.Context, owner *webInputOwner, id string, q []webQueuedInput) error {
+	if err := w.verifyMemberWriter(id, owner); err != nil {
+		return err
+	}
 	index := nextWebQueuedInput(q)
 	if index < 0 {
 		return nil
@@ -704,6 +714,13 @@ func (w *WebChat) changeOwnedQueue(method string, p webParams) (any, error) {
 		p.uploads = entry.Uploads
 		if err := normalizeWebPrompt(&p); err != nil {
 			return nil, err
+		}
+		member, err := webThreadMember(w.c, p.Thread)
+		if err != nil {
+			return nil, err
+		}
+		if member != "" && (p.Goal || p.Plan) {
+			return nil, errWebMemberPermissions
 		}
 		if entry.GUIWriter != nil && (p.Goal || p.Plan) {
 			return nil, errors.New("GUI 대기 입력은 일반 메시지로 수정할 수 있습니다.")

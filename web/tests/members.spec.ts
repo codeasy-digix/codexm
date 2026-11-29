@@ -1,0 +1,97 @@
+import { test, expect, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const url = process.env.CODEXM_WEB_TEST_URL;
+const fixture = process.env.CODEXM_CHAT_GUI_FIXTURE;
+const credentials = process.env.CODEXM_WEB_MEMBER_FIXTURE;
+test.skip(!url || !fixture || !credentials || process.env.CODEXM_WEB_TEST_MODE !== "members",
+  "requires an isolated multi-user web fixture");
+
+function call(page: Page, method: string, params: Record<string, unknown> = {}) {
+  return page.evaluate(({ method, params }) => new Promise<{ code?: string; reason?: string; result?: any }>(resolve => {
+    const request = method === "codexm.cachedHistory" ? [params] : [method, params, crypto.randomUUID()];
+    (window as any).Meteor.apply(method === "codexm.cachedHistory" ? method : "codexm.call", request,
+      { noRetry: true }, (error: any, result: any) => resolve({ code: error?.error, reason: error?.reason, result }));
+  }), { method, params });
+}
+
+async function create(page: Page, prompt: string) {
+  await page.getByRole("button", { name: "새 채팅", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "채팅 만들기", exact: true }).click();
+  await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
+  const id = new URL(page.url()).pathname.split("/").at(-1)!;
+  await page.getByRole("textbox", { name: "메시지", exact: true }).fill(prompt);
+  await page.getByRole("button", { name: "즉시 실행", exact: true }).click();
+  await expect(page.locator(".user-message").getByText(prompt, { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "작업을 확인했습니다" })).toBeVisible();
+  return id;
+}
+
+test("separate logins can use only their own web chats, including cached data and files", async ({ browser }) => {
+  const data = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const logins = JSON.parse(readFileSync(credentials!, "utf8"));
+  const ownerContext = await browser.newContext();
+  const memberContext = await browser.newContext();
+  const owner = await ownerContext.newPage();
+  const member = await memberContext.newPage();
+  try {
+    for (const [page, role] of [[owner, "primary"], [member, "member"]] as const) {
+      const login = await page.request.post(url + "/auth/login", { headers: { Origin: url! }, data: logins[role] });
+      expect(login.status()).toBe(200);
+      await page.goto(url!);
+      await expect(page.getByLabel("채팅 검색", { exact: true })).toBeVisible();
+      const catalog = await call(page, "web.catalog");
+      expect(catalog.code, `${role} catalog ${catalog.reason ?? ""}`).toBeUndefined();
+      await expect(page.getByRole("button", { name: "새 채팅", exact: true })).toBeEnabled();
+    }
+    const chats = (page: Page) => page.getByLabel("채팅 목록", { exact: true });
+    await expect(chats(owner).getByText("긴 이력 페이지 테스트", { exact: true })).toBeVisible();
+    await expect(chats(member).getByText("표시할 채팅이 없습니다.")).toBeVisible();
+    await expect(member.getByLabel("프로젝트 필터")).toHaveCount(0);
+    const archive = await call(owner, "web.catalog", { archived: true });
+    expect(archive.result?.threads.some((chat: { id: string }) => chat.id === data.archived)).toBe(true);
+    expect((await call(member, "web.catalog", { archived: true })).result?.total).toBe(0);
+    expect((await call(member, "web.thread", { thread_id: data.archived })).code).toBe("chat_not_found");
+
+    const ownerID = await create(owner, "OWNER_WEB_MEMBER_FIXTURE_MARKER");
+    const memberID = await create(member, "MEMBER_WEB_FIXTURE_MARKER");
+    const queued = "MEMBER_QUEUE_FIXTURE_MARKER";
+    await member.getByRole("textbox", { name: "메시지", exact: true }).fill(queued);
+    await member.getByRole("button", { name: "큐에 추가", exact: true }).click();
+    await expect(member.locator(".user-message").getByText(queued, { exact: true })).toBeVisible();
+    for (const [page, mine, theirs] of [[owner, ownerID, memberID], [member, memberID, ownerID]] as const) {
+      const scoped = async () => (await call(page, "web.catalog")).result?.threads.map((chat: { id: string }) => chat.id);
+      await expect.poll(scoped).toContain(mine);
+      expect(await scoped()).not.toContain(theirs);
+      expect((await call(page, "web.history", { thread_id: mine })).result?.thread.id).toBe(mine);
+      for (const method of ["web.thread", "web.history", "web.activity", "codexm.cachedHistory", "web.items",
+        "web.send", "web.fork", "web.archive", "web.rename", "web.queueResume", "web.artifacts"]) {
+        expect((await call(page, method, { thread_id: theirs, web_principal: "owner" })).code, method).toBe("chat_not_found");
+      }
+      expect((await page.request.post(url + "/uploads/" + theirs, { headers: { Origin: url!,
+        "Content-Type": "application/octet-stream", "X-CodexM-Filename": "fixture.txt" }, data: Buffer.from("fixture") })).status()).toBe(404);
+      expect((await page.request.post(url + "/uploads/" + mine, { headers: { Origin: url!,
+        "Content-Type": "application/octet-stream", "X-CodexM-Filename": "fixture.txt" }, data: Buffer.from("fixture") })).status()).toBe(201);
+      await page.goto(url + "/chat/" + theirs);
+      await expect(page.getByText(/채팅을 찾을 수 없습니다/).first()).toBeVisible();
+      await page.goto(url + "/chat/" + mine);
+      await expect(page.getByRole("heading", { name: "작업을 확인했습니다" }).first()).toBeVisible();
+      await page.reload();
+      await expect(page.getByRole("heading", { name: "작업을 확인했습니다" }).first()).toBeVisible();
+    }
+    const original = await call(owner, "web.artifacts", { thread_id: data.thread });
+    const originalFile = original.result?.find((file: { name: string }) => file.name === "fixture-comparison.html");
+    expect(originalFile).toBeTruthy();
+    const link = url + "/artifacts/" + data.thread + "/" + originalFile.id;
+    expect((await owner.request.get(link)).status()).toBe(200);
+    expect((await member.request.get(link)).status()).toBe(404);
+    expect((await member.request.post(url + "/auth/terminal-ticket", { headers: { Origin: url! }, data: {} })).status()).toBe(403);
+    expect((await member.request.post(url + "/auth/push", { headers: { Origin: url! }, data: {} })).status()).toBe(403);
+    expect((await call(member, "web.directories")).code).toBe("forbidden");
+    expect((await call(member, "accounts.remove", { name: "first-browser-login" })).code).toBe("forbidden");
+    expect((await call(member, "web.guiQuitPreview")).code).toBe("forbidden");
+  } finally {
+    await Promise.all([ownerContext.close(), memberContext.close()]);
+  }
+});

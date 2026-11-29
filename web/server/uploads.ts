@@ -19,7 +19,8 @@ function uploadName(encoded: unknown) {
   } catch { /* Malformed percent encoding. */ }
 }
 
-export async function serveUpload(req: IncomingMessage, res: ServerResponse, state: string, auth: LocalAuth) {
+export async function serveUpload(req: IncomingMessage, res: ServerResponse, state: string, auth: LocalAuth,
+  canAccess: (session: string, thread: string) => Promise<boolean>) {
   function finish(status: number, data: ChatUpload | { error: string }) {
     if (res.destroyed) return;
     res.writeHead(status, { "Cache-Control": "no-store", "Content-Type": "application/json" });
@@ -35,6 +36,7 @@ export async function serveUpload(req: IncomingMessage, res: ServerResponse, sta
   const name = uploadName(req.headers["x-codexm-filename"]);
   if (!thread || !name || req.headers["content-type"] !== "application/octet-stream")
     return finish(400, { error: "첨부 파일이나 채팅 정보가 올바르지 않습니다." });
+  if (!(await canAccess(session, thread))) return finish(404, { error: "채팅을 찾을 수 없습니다." });
 
   const header = req.headers["content-length"];
   const size = header === undefined ? undefined : Number(header);

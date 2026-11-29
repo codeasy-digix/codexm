@@ -5,9 +5,10 @@ import type { Data } from "../imports/contracts/types";
 import { currentSubscription } from "./push";
 export const queueDraftKeyPrefix = "codexm.queueDraft.";
 type AccessStatus = "checking" | "authenticated" | "anonymous" | "unavailable";
+type WebIdentity = { principal: string; admin: boolean };
 let state: Data = {};
-let access: { status: AccessStatus; message: string; password: boolean; online: boolean } =
-  { status: "checking", message: "", password: true, online: false };
+let access: WebIdentity & { status: AccessStatus; message: string; password: boolean; online: boolean } =
+  { status: "checking", message: "", password: true, online: false, principal: "", admin: false };
 const listeners = new Set<() => void>(),
   authListeners = new Set<() => void>();
 const documents = new Map<string, Data>();
@@ -54,8 +55,10 @@ export const useAccess = () =>
     },
     () => access,
   );
-function setAccess(status: AccessStatus, message = "", password = access.password, online = status === "authenticated") {
-  access = { status, message, password, online };
+function setAccess(status: AccessStatus, message = "", password = access.password, online = status === "authenticated",
+  session: WebIdentity = access) {
+  access = { status, message, password, online,
+    principal: status === "authenticated" ? session.principal : "", admin: status === "authenticated" && session.admin };
   for (const listener of authListeners) listener();
 }
 export function connectionAvailable() {
@@ -179,6 +182,7 @@ export function authenticate(message?: string): Promise<void> {
       await method("codexm.authenticate", [data.ticket]);
       if (epoch !== authEpoch || !Meteor.status().connected) return;
       subscription?.stop();
+      if (access.principal !== data.principal) clearView();
       subscription = Meteor.subscribe("codexm.state", {
         onStop(error: any) {
           if (error) retryAuthentication(epoch, error.reason || error.message);
@@ -186,7 +190,7 @@ export function authenticate(message?: string): Promise<void> {
       });
       retryDelay = 1000;
       renewAt = Date.now() + renewalInterval;
-      setAccess("authenticated");
+      setAccess("authenticated", "", access.password, true, { principal: data.principal, admin: data.admin === true });
     } catch (error) {
       retryAuthentication(epoch, (error as Error).message);
     } finally {

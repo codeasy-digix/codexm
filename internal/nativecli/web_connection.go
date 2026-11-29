@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/codeasy-digix/codexm/internal/accounts"
@@ -17,8 +18,19 @@ import (
 var errWebLoginDraining = errors.New("기존 작업과 대기 입력이 끝나면 웹 계정을 자동으로 갱신합니다. 새 작업은 잠시 뒤 보내 주세요.")
 
 func (w *WebChat) connection(ctx context.Context, account string) (*webConnection, error) {
+	return w.chatConnection(ctx, account, false)
+}
+
+func (w *WebChat) chatConnection(ctx context.Context, account string, member bool) (*webConnection, error) {
 	if account == "" {
 		account = "default"
+	}
+	slot := account
+	if member {
+		if !w.webOnly || account != "default" {
+			return nil, errWebMemberPermissions
+		}
+		slot = webMemberSlot
 	}
 	if account != "default" {
 		if err := accounts.ValidateNativeAccount(w.c, account); err != nil {
@@ -34,14 +46,14 @@ func (w *WebChat) connection(ctx context.Context, account string) (*webConnectio
 		return nil, err
 	}
 	identity := accounts.InspectIdentity(w.c, account)
-	if old := w.connections[account]; w.webOnly && old != nil && old.inUse == 0 {
+	if old := w.connections[slot]; w.webOnly && old != nil && old.inUse == 0 {
 		select {
 		case <-old.client.ProcessDone:
-			delete(w.connections, account)
+			delete(w.connections, slot)
 		default:
 		}
 	}
-	if old := w.connections[account]; old != nil {
+	if old := w.connections[slot]; old != nil {
 		changed := old.login.Revision != identity.Revision
 		if !old.retiring && changed && old.inUse == 0 && !time.Now().Before(old.checkAfter) {
 			old.checkAfter = time.Now().Add(time.Second)
@@ -61,7 +73,7 @@ func (w *WebChat) connection(ctx context.Context, account string) (*webConnectio
 		}
 		select {
 		case <-old.client.ProcessDone:
-			delete(w.connections, account)
+			delete(w.connections, slot)
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-time.After(2 * time.Second):
@@ -89,10 +101,12 @@ func (w *WebChat) connection(ctx context.Context, account string) (*webConnectio
 	}
 	home := config.Expand(w.c.Runtime.SharedCodexHome)
 	shared, _ := json.Marshal(home)
-	args := []string{"--no-daemon", "-c", "sqlite_home=" + string(shared), "-c", `cli_auth_credentials_store="file"`,
-		"-c", "features.default_mode_request_user_input=true"}
-	if marketplace := webComputerUseMarketplace(w.c, runtimeAccount); marketplace != "" {
-		args = append(args, "-c", marketplace)
+	args := []string{"--no-daemon", "-c", "sqlite_home=" + string(shared), "-c", `cli_auth_credentials_store="file"`}
+	if !member {
+		args = append(args, "-c", "features.default_mode_request_user_input=true")
+		if marketplace := webComputerUseMarketplace(w.c, runtimeAccount); marketplace != "" {
+			args = append(args, "-c", marketplace)
+		}
 	}
 	if w.webOnly {
 		// A web-owned thread can unload as soon as its final subscriber leaves.
@@ -103,6 +117,15 @@ func (w *WebChat) connection(ctx context.Context, account string) (*webConnectio
 	cmd.Env, cmd.Dir = environment(w.c, runtimeAccount), home
 	if err := os.MkdirAll(home, 0700); err != nil {
 		return nil, err
+	}
+	if member {
+		isolated, err := prepareWebMemberHome(w.c, runtimeAccount)
+		if err != nil {
+			return nil, err
+		}
+		cmd.Env = slices.DeleteFunc(cmd.Env, func(s string) bool { return strings.HasPrefix(s, "CODEX_HOME=") })
+		cmd.Env = append(cmd.Env, "CODEX_HOME="+isolated)
+		cmd.Dir = isolated
 	}
 	initCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -121,8 +144,8 @@ func (w *WebChat) connection(ctx context.Context, account string) (*webConnectio
 	}
 	w.generation++
 	c := &webConnection{client: client, process: process, account: account, loginName: runtimeAccount, login: identity,
-		generation: w.generation, inUse: 1, pending: map[string]cr.Message{}}
-	w.connections[account] = c
+		generation: w.generation, inUse: 1, pending: map[string]cr.Message{}, memberRuntime: member}
+	w.connections[slot] = c
 	go c.events(w.ctx)
 	return c, nil
 }
