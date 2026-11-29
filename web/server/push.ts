@@ -2,10 +2,10 @@ import { createHash, ECDH, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { generateVAPIDKeys, sendNotification, type PushSubscription, type RequestOptions, type VapidKeys } from "web-push";
-import { LoginError } from "./auth";
+import { LocalAuth, LoginError } from "./auth.ts";
 
 export type ChatCompletion = { thread: string; turn: string; at: number; title?: string; preview?: string };
-type PushMessage = { url: string; title: string; body?: string; test?: boolean; tag?: string };
+type PushMessage = { url: string; title: string; body?: string; test?: boolean; tag?: string; operational?: boolean };
 type Device = { subscription: PushSubscription; scope: string; owner: string; since: number };
 type State = { devices: Record<string, Device>; sent: Record<string, number> };
 type Deliver = (subscription: PushSubscription, payload: string, options: RequestOptions) => Promise<unknown>;
@@ -71,7 +71,7 @@ function readSubscription(value: unknown): PushSubscription | null {
   return { endpoint: destination, keys: { p256dh: keys.p256dh, auth: keys.auth } };
 }
 
-function privateJSON<T>(filename: string, missing: () => T): T {
+export function privateJSON<T>(filename: string, missing: () => T): T {
   try {
     const stat = lstatSync(filename);
     if (!stat.isFile() || (stat.mode & 0o077) || stat.size > 256 * 1024) throw new Error("invalid push state file");
@@ -82,12 +82,59 @@ function privateJSON<T>(filename: string, missing: () => T): T {
   }
 }
 
-function savePrivate(filename: string, value: unknown) {
+export function savePrivate(filename: string, value: unknown) {
   const staged = `${filename}.${randomUUID()}.next`;
   try {
     writeFileSync(staged, JSON.stringify(value), { mode: 0o600, flag: "wx", flush: true });
     renameSync(staged, filename);
   } finally { rmSync(staged, { force: true }); }
+}
+
+function sendPush(
+  subscription: PushSubscription, payload: PushMessage, origin: string, keys: VapidKeys, deliver: Deliver,
+) {
+  const { url, title, body, tag } = payload;
+  const data = {
+    url, title, tag,
+    web_push: 8030, mutable: false,
+    notification: {
+      title, body, tag,
+      navigate: new URL(url, origin).href,
+      icon: new URL("/icons/icon-192.png", origin).href,
+    },
+  };
+  const subject = origin.startsWith("https:") ? origin : "mailto:support@digix.kr";
+  return deliver(subscription, JSON.stringify(data), {
+    vapidDetails: { subject, ...keys },
+    contentEncoding: "aes128gcm", TTL: payload.test ? 120 : payload.operational ? 900 : 86_400, timeout: 8000,
+    urgency: payload.operational && !payload.test ? "high" : "normal", topic: tag,
+  });
+}
+
+export function ownerServicePush(dir: string, origin: string, deliver: Deliver = sendNotification) {
+  if (!origin.startsWith("https:")) throw new Error("Service alerts require an authenticated HTTPS CodexM host");
+  function recipients() {
+    const scope = new LocalAuth(dir, origin, Date.now, false).notificationScope();
+    const keys = privateJSON<VapidKeys | null>(join(dir, "push-vapid.json"), () => null);
+    if (!keys || !validKey(keys.publicKey, 65) || !validKey(keys.privateKey, 32)) {
+      throw new Error("CodexM push credentials unavailable");
+    }
+    const { devices } = privateJSON<State>(join(dir, "push-devices.json"), () => ({ devices: {}, sent: {} }));
+    const subscriptions = Object.values(devices).slice(0, 32)
+      .filter(device => device?.scope === scope)
+      .map(device => readSubscription(device.subscription))
+      .filter((subscription): subscription is PushSubscription => subscription !== null);
+    return { keys, subscriptions };
+  }
+  return {
+    deviceCount: () => recipients().subscriptions.length,
+    async send(payload: Omit<PushMessage, "url" | "operational">) {
+      const { keys, subscriptions } = recipients();
+      const results = await Promise.allSettled(subscriptions.map(subscription =>
+        sendPush(subscription, { ...payload, url: "/", operational: true }, origin, keys, deliver)));
+      return { devices: subscriptions.length, accepted: results.filter(result => result.status === "fulfilled").length };
+    },
+  };
 }
 
 export class ChatPush {
@@ -184,24 +231,9 @@ export class ChatPush {
     const subscription = readSubscription(device.subscription);
     if (!subscription || this.state.devices[id] !== device || this.currentScope() !== device.scope) return false;
     try {
-      const { url, title, body, tag } = payload;
       // Older workers still read the top-level route and title. Browsers with
       // declarative push can open the chat directly, even during a cold launch.
-      const data = {
-        url, title, tag,
-        web_push: 8030, mutable: false,
-        notification: {
-          title, body, tag,
-          navigate: new URL(url, this.origin).href,
-          icon: new URL("/icons/icon-192.png", this.origin).href,
-        },
-      };
-      const subject = this.origin.startsWith("https:") ? this.origin : "mailto:support@digix.kr";
-      await this.deliver(subscription, JSON.stringify(data), {
-        vapidDetails: { subject, ...this.keys },
-        contentEncoding: "aes128gcm", TTL: payload.test ? 120 : 86_400, timeout: 8000,
-        urgency: "normal", topic: payload.tag,
-      });
+      await sendPush(subscription, payload, this.origin, this.keys, this.deliver);
       return true;
     } catch (error) {
       const status = (error as {statusCode?: number}).statusCode;
