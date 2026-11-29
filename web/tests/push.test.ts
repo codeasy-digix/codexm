@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createECDH, randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import test from "node:test";
 import { generateRequestDetails, type PushSubscription } from "web-push";
-import { ChatPush, pushEndpoint, type ChatCompletion } from "../server/push";
+import { ChatPush, ownerServicePush, privateJSON, pushEndpoint, savePrivate, type ChatCompletion } from "../server/push";
+import { LocalAuth } from "../server/auth";
 
 const thread = "00000000-0000-4000-8000-000000000001";
 const turn = "00000000-0000-4000-8000-000000000002";
@@ -30,6 +31,34 @@ test("web push only accepts destinations for Chrome or Apple", () => {
     "https://fcm.googleapis.com/", "https://web.push.apple.com/fake?destination=internal"]) {
     assert.equal(pushEndpoint(endpoint), null);
   }
+});
+
+test("service alerts use registered owner devices and respect login rotation", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "codexm-service-push-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const login = join(dir, "login.json");
+  const record = { username: "owner", algorithm: "pbkdf2-sha256", iterations: 600000, salt: "a".repeat(64), hash: "b".repeat(64) };
+  writeFileSync(login, JSON.stringify(record), { mode: 0o600 });
+  const auth = new LocalAuth(dir, origin);
+  const chat = new ChatPush(dir, origin, () => auth.notificationScope(), async () => []);
+  await chat.action("active-owner", { action: "subscribe", subscription: subscription() });
+  const file = join(dir, "push-devices.json");
+  const stored = privateJSON<{ devices: Record<string, object>; sent: object }>(file, () => ({ devices: {}, sent: {} }));
+  stored.devices.stale = { scope: "old-login", subscription: subscription("https://web.push.apple.com/synthetic-old") };
+  savePrivate(file, stored);
+  const transport = ownerServicePush(dir, origin, async (device, payload, options) => {
+    assert.equal(device.endpoint, chrome);
+    assert.equal(options.urgency, "high");
+    assert.equal(options.TTL, 900);
+    assert.equal(JSON.parse(payload).notification.navigate, origin + "/");
+    assert.equal(JSON.parse(payload).notification.body, "추론 작업 실패 (HTTP 503)");
+  });
+  assert.equal(transport.deviceCount(), 1);
+  const message = { title: "LLM API 서버 오류", body: "추론 작업 실패 (HTTP 503)" };
+  assert.deepEqual(await transport.send(message), { devices: 1, accepted: 1 });
+  writeFileSync(login, JSON.stringify({ ...record, hash: "c".repeat(64) }));
+  assert.deepEqual(await transport.send(message), { devices: 0, accepted: 0 });
+  assert.deepEqual(privateJSON(file, () => null), stored);
 });
 
 test("background completion alerts use private stable keys, routing and durable deduplication", async t => {

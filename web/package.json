@@ -6,6 +6,7 @@
     "start": "meteor run --port 127.0.0.1:4317 --app-port 127.0.0.1:4319",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
+    "build:service-alerts": "tsc --target es2022 --module node16 --moduleResolution node16 --strict --esModuleInterop --skipLibCheck --rewriteRelativeImportExtensions --rootDir . --outDir ../dist/service-alerts scripts/service-alerts.ts",
     "build": "meteor build ../dist/web --directory --server-only"
   },
   "meteor": {
