@@ -303,7 +303,7 @@ func (w *WebChat) queueGUIRelay(ctx context.Context, c *webConnection, r Request
 	id := hex.EncodeToString(nonce[:])
 	receipt := webGUIRelayReceipt{
 		Browser: sha256.Sum256([]byte(r.Owner)), Relay: relay, Thread: p.Thread,
-		PID: pid, Process: key, Text: p.Text, ObservedTurn: turn, State: "pending", ExpiresAt: time.Now().Add(webRelayTimeout),
+		PID: pid, Process: key, Text: webUploadText(p.Text, p.uploads), ObservedTurn: turn, State: "pending", ExpiresAt: time.Now().Add(webRelayTimeout),
 		Archive: transfer == "archive", Acquire: transfer == "acquire",
 	}
 	prompt := guiRelayPrompt(self, w.c.Path, id)

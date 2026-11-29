@@ -79,6 +79,7 @@ export type QueuedInput = {
   detail?: string;
   continuation?: boolean;
   skills?: ChatSkill[];
+  uploads?: import("./uploads").ChatUpload[] | null;
   goal?: boolean;
   plan?: boolean;
 };
@@ -104,7 +105,7 @@ export type ContextUsage = { tokens: number; window?: number };
 export type ChatArtifact = {
   id: string;
   name: string;
-  source: "visualization" | "workspace" | "generated" | "account-generated" | "attachment";
+  source: "visualization" | "workspace" | "generated" | "account-generated" | "attachment" | "upload";
   path: string;
   mime: string;
   size: number;

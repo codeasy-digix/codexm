@@ -292,7 +292,8 @@ func (w *WebChat) artifacts(ctx context.Context, method string, p webParams) (an
 		return nil, errors.New("파일이 속한 채팅을 확인할 수 없습니다.")
 	}
 	dir := filepath.Join(w.c.StateDir(), "web", "artifacts-v1", p.Thread)
-	batch := webArtifactBatch{dir: dir, home: home, accounts: config.Expand(w.c.Runtime.AccountsDir), cwd: entry.Cwd, thread: p.Thread}
+	batch := webArtifactBatch{dir: dir, home: home, accounts: config.Expand(w.c.Runtime.AccountsDir),
+		uploads: webUploadDirectory(w.c, p.Thread), cwd: entry.Cwd, thread: p.Thread}
 	if !batch.load() {
 		return nil, batch.err
 	}

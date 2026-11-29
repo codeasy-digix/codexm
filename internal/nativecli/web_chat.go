@@ -94,6 +94,8 @@ type webParams struct {
 	ExpectedGoal    *webGoalRef     `json:"expected_goal"`
 	FilePath        string          `json:"file_path"`
 	Artifact        string          `json:"artifact_id"`
+	UploadIDs       []string        `json:"uploads"`
+	uploads         []webUpload
 	nativeInput     []map[string]any
 	selectedSkills  []webSkill
 }

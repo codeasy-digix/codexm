@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { call, mutationUnconfirmed } from "../../client/data";
+import { uploadChatFile } from "../../client/uploads";
+import { maxChatUploads, maxChatUploadBytes } from "../contracts/uploads";
 import { ChatQueue, type SubmissionOutcome } from "./ChatQueue";
 import { Modal } from "./Modal";
 import { PromptEditor } from "./PromptEditor";
@@ -41,13 +43,14 @@ export function Composer({ chat, online, account, history, liveTurn, observedTur
   function save(next: PromptDraft) {
     draftRef.current = next;
     writePromptDraft(chat.id, next);
-    setDraft(next);
+    if (mounted.current) setDraft(next);
   }
-  const [action, setAction] = useState<SendMode | "stop">();
+  const [action, setAction] = useState<SendMode | "stop" | "upload">();
   const busy = action !== undefined;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const inFlight = useRef(false);
+  const uploadInput = useRef<HTMLInputElement>(null);
   const [handoff, setHandoff] = useState<Handoff>();
   const relayKey = `codexm.guiRelay.${chat.id}`;
   const [relayID, setRelayID] = useState(() => sessionStorage.getItem(relayKey) || "");
@@ -75,7 +78,33 @@ export function Composer({ chat, online, account, history, liveTurn, observedTur
   const queue = history?.queue || [];
   const { selectedModel, inheritedEffort } = resolveTurnSelection(chat, models, selection);
   const hasOverride = !!(selection.model || selection.effort);
-  const sendDisabled = busy || !online || uncertain || !draft.text.trim();
+  const sendDisabled = busy || !online || uncertain || (!draft.text.trim() && !draft.uploads?.length);
+  const uploadDisabled = busy || !online || !!draft.pending;
+
+  async function addUploads(files: File[]) {
+    if (!files.length || uploadDisabled || inFlight.current) return;
+    const remaining = maxChatUploads - (draftRef.current.uploads?.length ?? 0);
+    if (files.length > remaining || files.some(file => file.size > maxChatUploadBytes)) {
+      setError("한 입력에 파일을 5개까지 첨부할 수 있으며, 파일당 최대 크기는 20 MB입니다.");
+      return;
+    }
+    inFlight.current = true;
+    setAction("upload");
+    setError("");
+    setNotice("");
+    try {
+      for (const file of files) {
+        const upload = await uploadChatFile(chat.id, file);
+        const latest = draftRef.current;
+        save({ ...latest, uploads: [...(latest.uploads ?? []), upload] });
+      }
+    } catch (error) {
+      setError((error as Error).message);
+    } finally {
+      inFlight.current = false;
+      setAction(undefined);
+    }
+  }
 
   function settle(operation: string, accepted: boolean) {
     settleStoredPrompt(chat.id, operation, accepted);
@@ -127,7 +156,7 @@ export function Composer({ chat, online, account, history, liveTurn, observedTur
 
   async function send(mode: SendMode, recalled?: PromptDraft, transfer?: Handoff): Promise<SubmissionOutcome> {
     const sent = recalled ?? draftRef.current;
-    if (!online || !sent.text.trim() || inFlight.current || uncertain) return "rejected";
+    if (!online || (!sent.text.trim() && !sent.uploads?.length) || inFlight.current || uncertain) return "rejected";
     if (relayID && (mode !== "queue" || sent.text === relayText.current)) return "rejected";
     if (!recalled && sent.text.trim().toLowerCase() === "/exit") {
       if (mode !== "queue") {
@@ -148,6 +177,7 @@ export function Composer({ chat, online, account, history, liveTurn, observedTur
     const parameters: Record<string, unknown> = { thread_id: chat.id, account, text: sent.text, mode,
       skills: sent.skills.map(skill => skill.id), goal: sent.goal, plan: !!sent.plan,
       switch_account: mode !== "relay" && switchAccount };
+    if (sent.uploads?.length) parameters.uploads = sent.uploads.map(file => file.id);
     if (transfer) {
       parameters.gui_handoff = true;
       if (transfer.turn) parameters.turn_id = transfer.turn;
@@ -255,6 +285,20 @@ export function Composer({ chat, online, account, history, liveTurn, observedTur
     {uncertain && <p className="inline-error">대화나 큐에서 이전 전송 결과를 확인하세요. <button type="button"
       className="text-button" onClick={() => save({ ...draft, pending: undefined })}>초안 계속 편집</button></p>}
     <div className="composer">
+      {draft.uploads?.length ? <ul className="composer-uploads" aria-label="첨부한 파일">
+        {draft.uploads.map(file => <li key={file.id}>
+          <span title={file.name}>{file.name}</span>
+          <button type="button" aria-label={`${file.name} 첨부 취소`} disabled={uploadDisabled} onClick={() => {
+            const latest = draftRef.current;
+            save({ ...latest, uploads: latest.uploads?.filter(upload => upload.id !== file.id) });
+          }}>×</button>
+        </li>)}
+      </ul> : null}
+      <input type="file" multiple hidden ref={uploadInput} aria-label="첨부할 파일" onChange={event => {
+        const files = Array.from(event.currentTarget.files ?? []);
+        event.currentTarget.value = "";
+        void addUploads(files);
+      }} />
       <PromptEditor thread={chat.id} account={account} draft={draft} disabled={busy}
         onChange={next => { if (!inFlight.current) save(next); }} suggestion={active || relayID ? undefined : suggestion}
         onCommand={onCommand}
@@ -269,6 +313,10 @@ export function Composer({ chat, online, account, history, liveTurn, observedTur
       <div className="composer-bottom">
         <small>{(enterMode === "relay" ? canRelayHere : canDirect) && (enterMode === "relay" ? "Enter GUI 중계 · " : "Enter 즉시 실행 · ")}{queueShortcut} 큐 · Shift+Enter 줄바꿈</small>
         <div className="composer-actions">
+          <button type="button" disabled={uploadDisabled} aria-busy={action === "upload"}
+            title="최대 5개, 파일당 20 MB" onClick={() => uploadInput.current?.click()}>
+            {action === "upload" ? "첨부 중…" : "파일 첨부"}
+          </button>
           {active && !external && <button className="stop-button" onClick={() => void stop()} disabled={busy || !online} aria-label="현재 턴 중지">■</button>}
           <button aria-keyshortcuts={`${queueModifier}+Enter`} title={queueShortcut} aria-busy={action === "queue"}
             onClick={() => void send("queue")} disabled={sendDisabled || relayingDraft}>

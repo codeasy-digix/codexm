@@ -95,10 +95,20 @@ func (w *WebChat) preparePrompt(ctx context.Context, c *webConnection, p *webPar
 }
 
 func promptInput(p webParams) []map[string]any {
-	if p.nativeInput != nil {
-		return p.nativeInput
+	input := p.nativeInput
+	if input == nil {
+		input = cr.TextInput(p.Text)
 	}
-	return cr.TextInput(p.Text)
+	if len(p.uploads) != 0 {
+		text, _ := input[0]["text"].(string)
+		input = append(cr.TextInput(webUploadText(text, p.uploads)), input[1:]...)
+		for _, file := range p.uploads {
+			if file.image {
+				input = append(input, map[string]any{"type": "localImage", "path": file.path})
+			}
+		}
+	}
+	return input
 }
 
 func normalizeWebPrompt(p *webParams) error {
@@ -117,7 +127,10 @@ func normalizeWebPrompt(p *webParams) error {
 		if p.Plan {
 			return errors.New("계획할 내용을 입력해 주세요.")
 		}
-		return errors.New("enter a message")
+		if len(p.uploads) == 0 {
+			return errors.New("enter a message")
+		}
+		p.Text = "첨부 파일을 확인해 주세요."
 	}
 	if len(p.SkillIDs) > 16 {
 		return errors.New("한 입력에 스킬을 16개까지 적용할 수 있습니다.")
@@ -167,7 +180,7 @@ func (w *WebChat) deliverGoal(ctx context.Context, owner *webInputOwner, selecte
 			return nil, errWebAccountBusy
 		}
 	}
-	extraInput := len(p.SkillIDs) != 0 || p.Model != "" || p.Effort != "" || wasPlanning
+	extraInput := len(p.SkillIDs) != 0 || len(p.uploads) != 0 || p.Model != "" || p.Effort != "" || wasPlanning
 	status := "active"
 	if extraInput && (current == nil || current.Status != "active") {
 		status = "paused"

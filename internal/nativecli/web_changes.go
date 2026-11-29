@@ -241,6 +241,9 @@ func (w *WebChat) send(ctx context.Context, c *webConnection, r Request, p webPa
 	if w.c.Runtime.WebGUIRelay != "" && strings.EqualFold(p.Thread, w.c.Runtime.WebGUIRelay) {
 		return nil, errors.New("이 채팅은 GUI 메시지 중계 전용입니다.")
 	}
+	if err := w.prepareUploads(&p); err != nil {
+		return nil, err
+	}
 	if err := normalizeWebPrompt(&p); err != nil {
 		return nil, err
 	}
@@ -460,7 +463,7 @@ func queueWebInput(ctx context.Context, client *cr.Client, r Request, p webParam
 	var reply struct {
 		Queued struct{ ID string } `json:"queuedSubmission"`
 	}
-	args := map[string]any{"threadId": p.Thread, "clientUserMessageId": r.Operation, "input": cr.TextInput(p.Text)}
+	args := map[string]any{"threadId": p.Thread, "clientUserMessageId": r.Operation, "input": promptInput(p)}
 	if err := callWebInput(ctx, client, "thread/queue/add", args, &reply); err != nil {
 		return nil, err
 	}

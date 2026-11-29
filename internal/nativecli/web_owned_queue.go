@@ -26,6 +26,7 @@ type webQueuedInput struct {
 	State       string           `json:"state"`
 	Detail      string           `json:"detail,omitempty"`
 	Skills      []webSkill       `json:"skills,omitempty"`
+	Uploads     []webUpload      `json:"uploads,omitempty"`
 	Goal        bool             `json:"goal,omitempty"`
 	Plan        bool             `json:"plan,omitempty"`
 	Model       string           `json:"model,omitempty"`
@@ -201,7 +202,7 @@ func (w *WebChat) enqueueWebInput(ctx context.Context, target *webConnection, r 
 	}
 	queued := webQueuedInput{ID: webQueueID + r.Operation, Text: p.Text, Account: account,
 		Identity: queueLoginKey(target), State: "pending", Skills: p.selectedSkills, Goal: p.Goal, Plan: p.Plan,
-		Model: p.Model, Effort: p.Effort}
+		Model: p.Model, Effort: p.Effort, Uploads: p.uploads}
 	if gui != nil {
 		queued.GUIWriter = &gui.Writer
 	}
@@ -556,7 +557,11 @@ func (w *WebChat) startQueuedInput(ctx context.Context, owner *webInputOwner, id
 	if err := w.verifyInputOwner(ctx, owner, id, true); err != nil {
 		return w.noteQueueWait(id, q, index, err)
 	}
-	p := webParams{Thread: id, Text: next.Text, Goal: next.Goal, Plan: next.Plan, Model: next.Model, Effort: next.Effort, Mode: "immediate"}
+	p := webParams{Thread: id, Text: next.Text, Goal: next.Goal, Plan: next.Plan, Model: next.Model, Effort: next.Effort, Mode: "immediate",
+		UploadIDs: webUploadIDs(next.Uploads)}
+	if err := w.prepareUploads(&p); err != nil {
+		return w.noteQueueWait(id, q, index, err)
+	}
 	for _, skill := range next.Skills {
 		p.SkillIDs = append(p.SkillIDs, skill.ID)
 	}
@@ -617,11 +622,15 @@ func (w *WebChat) dispatchGUIQueue(ctx context.Context, c *webConnection, id str
 	if err := w.verifyGUIQueueWriter(ctx, home, id, writer); err != nil {
 		return w.noteQueueWait(id, q, index, err)
 	}
+	p := webParams{Thread: id, Text: next.Text, UploadIDs: webUploadIDs(next.Uploads)}
+	if err := w.prepareUploads(&p); err != nil {
+		return w.noteQueueWait(id, q, index, err)
+	}
 	next.State, next.Detail = "sending", ""
 	if err := w.saveOwnedQueue(id, q); err != nil {
 		return err
 	}
-	_, err = queueWebInput(ctx, c.client, Request{Operation: strings.TrimPrefix(next.ID, webQueueID)}, webParams{Thread: id, Text: next.Text})
+	_, err = queueWebInput(ctx, c.client, Request{Operation: strings.TrimPrefix(next.ID, webQueueID)}, p)
 	return w.finishQueuedInput(id, q, index, err)
 }
 
@@ -657,7 +666,8 @@ func (w *WebChat) ownedQueueDisplay(id string) ([]json.RawMessage, error) {
 	items := make([]json.RawMessage, 0, len(q))
 	for _, input := range q {
 		b, err := json.Marshal(map[string]any{"id": input.ID, "input": cr.TextInput(input.Text), "account": input.Account,
-			"state": input.State, "detail": input.Detail, "skills": input.Skills, "goal": input.Goal, "plan": input.Plan, "gui": input.GUIWriter != nil, "continuation": input.ResumeFrom != ""})
+			"state": input.State, "detail": input.Detail, "skills": input.Skills, "uploads": input.Uploads,
+			"goal": input.Goal, "plan": input.Plan, "gui": input.GUIWriter != nil, "continuation": input.ResumeFrom != ""})
 		if err != nil {
 			return nil, err
 		}
@@ -691,6 +701,7 @@ func (w *WebChat) changeOwnedQueue(method string, p webParams) (any, error) {
 			return nil, errWebQueueUncertain
 		}
 		p.Goal, p.Plan = q[index].Goal, q[index].Plan
+		p.uploads = entry.Uploads
 		if err := normalizeWebPrompt(&p); err != nil {
 			return nil, err
 		}

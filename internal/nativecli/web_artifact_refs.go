@@ -62,12 +62,18 @@ func (b *webArtifactBatch) root(source, path string) string {
 		}
 	case "attachment":
 		return filepath.Join(b.home, "attachments")
+	case "upload":
+		id, name, ok := strings.Cut(path, "/")
+		if ok && webUploadID.MatchString(id) && name != "" && !strings.Contains(name, "/") {
+			return b.uploads
+		}
 	}
 	return ""
 }
 
 type webArtifactBatch struct {
 	dir, home, accounts, cwd, thread string
+	uploads                          string
 	files                            []storedArtifact
 	byID                             map[string]storedArtifact
 	loaded, changed                  bool
@@ -205,6 +211,11 @@ func (b *webArtifactBatch) captureReference(ref string) storedArtifact {
 			return storedArtifact{}
 		}
 		return b.capturePath("workspace", filepath.Clean(path))
+	}
+	if b.uploads != "" {
+		if rel, ok := relativeArtifactPath(b.uploads, path); ok {
+			return b.capturePath("upload", rel)
+		}
 	}
 	// Keep native output directories scoped to their thread even when the
 	// chat's working directory is an ancestor of the Codex home.
@@ -548,7 +559,7 @@ func (b *webArtifactBatch) projectTurn(ctx context.Context, turn *WebTurn) {
 func (w *WebChat) projectWebArtifacts(ctx context.Context, thread, cwd string, turns []WebTurn) {
 	batch := webArtifactBatch{
 		dir: filepath.Join(w.c.StateDir(), "web", "artifacts-v1", thread), home: config.Expand(w.c.Runtime.SharedCodexHome),
-		accounts: config.Expand(w.c.Runtime.AccountsDir), thread: thread, cwd: cwd,
+		accounts: config.Expand(w.c.Runtime.AccountsDir), uploads: webUploadDirectory(w.c, thread), thread: thread, cwd: cwd,
 	}
 	for i := range turns {
 		batch.projectTurn(ctx, &turns[i])

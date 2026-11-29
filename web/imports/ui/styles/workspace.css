@@ -313,3 +313,7 @@ button:hover { background: var(--hover); }
 .queue-entry-meta span, .queue-entry-meta small { padding: 1px 5px; border-radius: 5px; background: var(--surface); }
 .queue-entry-meta span { color: var(--accent); }
 .composer-actions { flex-wrap: wrap; justify-content: flex-end; }
+.composer-uploads { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 4px; padding: 0; list-style: none; }
+.composer-uploads li { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 2px 5px 2px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 7px; font-size: 12px; }
+.composer-uploads span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.composer-uploads button { flex: none; padding: 0 4px; border: 0; background: transparent; }

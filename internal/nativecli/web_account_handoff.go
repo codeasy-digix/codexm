@@ -112,10 +112,16 @@ func (w *WebChat) sendWebOnly(ctx context.Context, target *webConnection, r Requ
 	}
 	automatic := p.Mode == "immediate" && p.Turn == ""
 	if automatic || p.Mode == "queue" {
+		draft := p.Thread
 		var err error
 		target, p.Thread, err = w.webDraftAccount(ctx, target, p.Thread)
 		if err != nil {
 			return nil, err
+		}
+		if p.Thread != draft && len(p.uploads) != 0 {
+			if err := w.linkDraftUploads(&p); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if err := w.preparePrompt(ctx, target, &p); err != nil {

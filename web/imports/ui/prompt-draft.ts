@@ -1,6 +1,7 @@
 import type { ChatSkill } from "../contracts/web";
+import { chatUploads, type ChatUpload } from "../contracts/uploads";
 
-export type PromptDraft = { text: string; skills: ChatSkill[]; goal: boolean; plan?: boolean; pending?: string };
+export type PromptDraft = { text: string; skills: ChatSkill[]; goal: boolean; plan?: boolean; uploads?: ChatUpload[]; pending?: string };
 export const emptyPromptDraft: PromptDraft = { text: "", skills: [], goal: false };
 const prefix = "codexm.promptDraft.";
 
@@ -14,6 +15,7 @@ export function readPromptDraft(thread: string): PromptDraft {
       plan: value.plan === true,
       skills: Array.isArray(value.skills) ? value.skills.filter((skill: ChatSkill) =>
         skill && typeof skill.name === "string" && typeof skill.id === "string").slice(0, 16) : [],
+      uploads: chatUploads(value.uploads),
       pending: typeof value.pending === "string" ? value.pending : undefined,
     };
   } catch { return emptyPromptDraft; }
@@ -21,7 +23,8 @@ export function readPromptDraft(thread: string): PromptDraft {
 
 export function writePromptDraft(thread: string, value: PromptDraft) {
   try {
-    if (value.text || value.skills.length || value.goal || value.plan) localStorage.setItem(prefix + thread, JSON.stringify(value));
+    if (value.text || value.skills.length || value.goal || value.plan || value.uploads?.length)
+      localStorage.setItem(prefix + thread, JSON.stringify(value));
     else localStorage.removeItem(prefix + thread);
   } catch { /* Leave the current editor usable if browser storage is disabled. */ }
 }

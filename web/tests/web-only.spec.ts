@@ -9,6 +9,41 @@ const url = process.env.CODEXM_WEB_TEST_URL;
 test.skip(!fixture || !binary || !url || process.env.CODEXM_WEB_TEST_MODE !== "web-only",
   "requires the isolated web-only app and official runtime");
 
+test("the composer keeps uploaded files across reload and submits them to the official runtime", async ({ page }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
+    stdio: "pipe", env: { ...process.env, HOME: config.home },
+  });
+  await page.goto(url!);
+  await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
+  await page.getByRole("button", { name: "연결", exact: true }).click();
+  await page.getByRole("button", { name: "새 채팅", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("이 머신의 작업 폴더").fill(config.home);
+  await dialog.getByRole("button", { name: "채팅 만들기", exact: true }).click();
+  await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
+  const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aEioAAAAASUVORK5CYII=", "base64");
+  const choosing = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "파일 첨부", exact: true }).click();
+  await (await choosing).setFiles([
+    { name: "uploaded memo.txt", mimeType: "text/plain", buffer: Buffer.from("synthetic browser attachment") },
+    { name: "uploaded image.png", mimeType: "image/png", buffer: image },
+  ]);
+  const attachments = page.getByRole("list", { name: "첨부한 파일" });
+  await expect(attachments.getByText("uploaded image.png")).toBeVisible();
+  await page.reload();
+  await expect(attachments.getByText("uploaded memo.txt")).toBeVisible();
+  await expect(attachments.getByText("uploaded image.png")).toBeVisible();
+  await page.locator(".composer textarea").fill("BROWSER_UPLOAD_CHECK");
+  await page.getByRole("button", { name: "즉시 실행", exact: true }).click();
+  await expect(attachments).toHaveCount(0);
+  const submitted = page.locator(".user-message").filter({ hasText: "BROWSER_UPLOAD_CHECK" });
+  await expect(submitted).toContainText("uploaded memo.txt");
+  const preview = submitted.locator("img");
+  await expect(preview).toBeVisible();
+  await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
+});
+
 test("an account change only takes effect when a chat input is submitted", async ({ page }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   let holdMode: "immediate" | "queue" | undefined;

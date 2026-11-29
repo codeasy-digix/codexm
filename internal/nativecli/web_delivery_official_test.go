@@ -1,6 +1,7 @@
 package nativecli
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/codeasy-digix/codexm/internal/accounts"
+	"github.com/codeasy-digix/codexm/internal/config"
 	cr "github.com/codeasy-digix/codexm/internal/runtime"
 )
 
@@ -119,6 +121,7 @@ func TestWebChatOfficialActiveGUIUsesDedicatedRelay(t *testing.T) {
 	w := webWithGUIFixture(t, f)
 	defer w.Close()
 	const input = "Only the relay tool may submit this exact synthetic input"
+	upload, uploadPath := stageTestUpload(t, f.c, target, "memo.txt", []byte("GUI fixture attachment"))
 	call := webTestCall(t, w, f.ctx)
 	history, err := call("web.history", map[string]any{"thread_id": target, "limit": 1})
 	delivery, _ := history["delivery"].(map[string]any)
@@ -133,7 +136,7 @@ func TestWebChatOfficialActiveGUIUsesDedicatedRelay(t *testing.T) {
 			t.Fatal("immediate input tried to use or take over the active GUI", err)
 		}
 	}
-	result, err := call("web.send", map[string]any{"thread_id": target, "mode": "relay", "text": input})
+	result, err := call("web.send", map[string]any{"thread_id": target, "mode": "relay", "text": input, "uploads": []string{upload}})
 	relayID, _ := result["relay_id"].(string)
 	if err != nil || result["mode"] != "relay" || !webRelayID.MatchString(relayID) {
 		t.Fatal("active GUI did not use the dedicated relay", err)
@@ -148,8 +151,39 @@ func TestWebChatOfficialActiveGUIUsesDedicatedRelay(t *testing.T) {
 	if !strings.Contains(string(b), relayID) || strings.Contains(string(b), input) {
 		t.Fatal("only the one-time relay command should reach the dedicated queue")
 	}
+	var claimed bytes.Buffer
+	if err := claimGUIRelay(f.ctx, f.c, relayID, func(_ context.Context, _ config.Config, saved webGUIRelayReceipt) error {
+		if saved.Thread != target || saved.ObservedTurn != turn {
+			return errors.New("unexpected fixture target")
+		}
+		return nil
+	}, &claimed); err != nil {
+		t.Fatal(err)
+	}
+	var forwarded map[string]string
+	if json.Unmarshal(claimed.Bytes(), &forwarded) != nil || forwarded["thread_id"] != target ||
+		forwarded["text"] != input+"\n\n첨부 파일\n- "+uploadPath {
+		t.Fatal("relay claim did not include the target's file path")
+	}
+	if payload, err := os.ReadFile(uploadPath); err != nil || string(payload) != "GUI fixture attachment" {
+		t.Fatal("target's attachment is unreadable", err)
+	}
+	if _, err := steerWebTurn(f.ctx, f.client, Request{Operation: relayID},
+		webParams{Thread: target, Text: forwarded["text"]}, turn); err != nil {
+		t.Fatal("claimed relay text could not reach the target", err)
+	}
+	if err := completeGUIRelay(f.c, relay, relayID, "accepted"); err != nil {
+		t.Fatal(err)
+	}
+	if inputs := webRelayedInputs(f.c, target); len(inputs) != 1 || inputs[0].Text != forwarded["text"] {
+		t.Fatal("accepted relay lost its attachment in the web transcript")
+	}
 	close(f.releaseForeign)
-	f.completed(target, 1)
+	finished := f.completed(target, 1)
+	b, _ = json.Marshal(finished.Turns[0].Items)
+	if !strings.Contains(string(b), uploadPath) {
+		t.Fatal("target GUI transcript did not receive the attachment")
+	}
 	idle, err := call("web.send", map[string]any{"thread_id": target, "mode": "relay", "text": "Relay to the same idle GUI"})
 	idleID, _ := idle["relay_id"].(string)
 	if err != nil || idle["mode"] != "relay" || idleID == relayID || !webRelayID.MatchString(idleID) {
@@ -178,9 +212,10 @@ func TestWebOnlyGUIQueueWaitsForIdleAndKeepsEdits(t *testing.T) {
 	w := webWithGUIFixture(t, f)
 	defer w.Close()
 	call := webTestCall(t, w, f.ctx)
+	upload, queuedPath := stageTestUpload(t, f.c, id, "queue.txt", []byte("queued fixture attachment"))
 	enqueue := func(message string) string {
 		t.Helper()
-		r, err := call("web.send", map[string]any{"thread_id": id, "mode": "queue", "text": message})
+		r, err := call("web.send", map[string]any{"thread_id": id, "mode": "queue", "text": message, "uploads": []string{upload}})
 		key, _ := r["queued_id"].(string)
 		if err != nil || !strings.HasPrefix(key, webQueueID) || r["gui"] != true || r["handoffError"] != "" {
 			t.Fatal("GUI input did not enter the web queue", r, err)
@@ -231,7 +266,8 @@ func TestWebOnlyGUIQueueWaitsForIdleAndKeepsEdits(t *testing.T) {
 	}
 	completed := f.completed(id, 2)
 	b, _ := json.Marshal(completed.Turns[1].Items)
-	if !strings.Contains(string(b), "GUI_QUEUE_EDITED") || strings.Contains(string(b), "GUI_QUEUE_REMOVE") || strings.Contains(string(b), "GUI_QUEUE_OLD") {
+	if !strings.Contains(string(b), "GUI_QUEUE_EDITED") || !strings.Contains(string(b), queuedPath) ||
+		strings.Contains(string(b), "GUI_QUEUE_REMOVE") || strings.Contains(string(b), "GUI_QUEUE_OLD") {
 		t.Fatal("GUI received unexpected queue contents")
 	}
 	enqueue("GUI_QUEUE_ALREADY_IDLE")
@@ -266,6 +302,7 @@ func TestWebChatOfficialUnixWriterDelivery(t *testing.T) {
 	web.webOnly = true
 	defer web.Close()
 	webCall := webTestCall(t, web, f.ctx)
+	image, imagePath := stageTestImage(t, webConfig, id)
 	history, err := webCall("web.history", map[string]any{"thread_id": id})
 	if err != nil {
 		t.Fatal(err)
@@ -287,7 +324,7 @@ func TestWebChatOfficialUnixWriterDelivery(t *testing.T) {
 	if _, err := send("STALE_MUST_NOT_EXECUTE", "stale-fixture-turn", "immediate"); err == nil {
 		t.Fatal("stale direct input was accepted")
 	}
-	steer, err := send("WEB_SAME_ACTIVE_TURN", "", "immediate")
+	steer, err := webCall("web.send", map[string]any{"thread_id": id, "text": "WEB_SAME_ACTIVE_TURN", "mode": "immediate", "uploads": []string{image}})
 	if err != nil || steer["mode"] != "steer" || steer["turn_id"] != turn {
 		t.Fatal("same-turn intervention not acknowledged", steer, err)
 	}
@@ -303,6 +340,10 @@ func TestWebChatOfficialUnixWriterDelivery(t *testing.T) {
 		if !strings.Contains(string(b), byTurn) || strings.Contains(string(b), "STALE_MUST_NOT_EXECUTE") {
 			t.Fatal("input did not reach its intended turn", i+1)
 		}
+	}
+	steeredItems, _ := json.Marshal(finished.Turns[0].Items)
+	if !strings.Contains(string(steeredItems), imagePath) || !strings.Contains(string(steeredItems), "localImage") {
+		t.Fatal("official CLI did not receive the local image", string(steeredItems))
 	}
 	history, err = call("web.history", map[string]any{"thread_id": id})
 	if err != nil {

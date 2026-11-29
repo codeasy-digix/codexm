@@ -1,5 +1,6 @@
 import React, { useId, useRef, useState } from "react";
 import { call, mutationUnconfirmed, queueDraftKeyPrefix } from "../../client/data";
+import { chatUploads } from "../contracts/uploads";
 import type { QueuedInput } from "../contracts/web";
 import type { PromptDraft } from "./prompt-draft";
 import { inputText } from "./ChatMessages";
@@ -19,6 +20,7 @@ function readRecalledDraft(key: string): RecalledDraft | undefined {
     const stored = JSON.parse(sessionStorage.getItem(key) || "null");
     if (typeof stored?.text === "string") {
       return { kind: "recalled", text: stored.text, skills: stored.skills ?? [], goal: stored.goal === true, plan: stored.plan === true,
+        uploads: chatUploads(stored.uploads),
         checkHistory: stored.checkHistory === true, unconfirmed: stored.unconfirmed === true };
     }
   } catch { /* Storage may be disabled. The current editor still works. */ }
@@ -67,6 +69,7 @@ export function ChatQueue({ thread, account, items, pause, busy, sendDisabled, o
     const recalled = draft?.kind === "editing" && draft.id === id ? draft.text : original;
     const item = items.find(item => item.id === id);
     const draftToRecall: RecalledDraft = { kind: "recalled", text: recalled, skills: item?.skills ?? [], goal: !!item?.goal, plan: !!item?.plan,
+      uploads: chatUploads(item?.uploads),
       checkHistory: false, unconfirmed: true };
     // Keep the text if the tab disconnects after Codex removes the item.
     if (remove && !item?.continuation) keep(draftToRecall);
@@ -163,6 +166,7 @@ export function ChatQueue({ thread, account, items, pause, busy, sendDisabled, o
               {item.goal && <small>/goal</small>}
               {item.plan && <small>/plan</small>}
               {item.skills?.map(skill => <small key={skill.id}>{skill.name}</small>)}
+              {item.uploads?.map(file => <small key={file.id}>{file.name}</small>)}
             </div>
             <p>{item.continuation ? "이전 작업 이어가기" : inputText(item.input)}</p>
             {item.detail && <small className="muted">{item.detail}</small>}
@@ -182,14 +186,15 @@ export function ChatQueue({ thread, account, items, pause, busy, sendDisabled, o
       <label htmlFor={editorID}>{draft.kind === "editing" ? "대기 메시지 수정" : draft.unconfirmed ? "보관된 입력 초안" : "큐에서 뺀 메시지"}</label>
       <textarea id={editorID} rows={3} value={draft.text} onChange={e => keep({ ...draft, text: e.target.value })}
         readOnly={pending} />
+      {draft.kind === "recalled" && !!draft.uploads?.length && <p>{draft.uploads.map(file => file.name).join(", ")}</p>}
       {draft.kind === "editing" && changed && <p role="status">대기 상태가 바뀌었습니다. 적어 둔 내용은 복사할 수 있습니다.</p>}
       {draft.kind === "recalled" && draft.checkHistory && <p>이미 실행을 시작했는지 대화에서 확인한 뒤 다시 추가하세요.</p>}
       {draft.kind === "recalled" && draft.unconfirmed && !pending && <p role="status">대기열 변경 결과를 대화와 대기열에서 먼저 확인해 주세요. 초안은 복사할 수 있습니다.</p>}
       <div className="queue-actions">
         {draft.kind === "editing" ? <button type="button" className="primary"
-          disabled={locked || changed || !draft.text.trim() || draft.text === draft.original}
+          disabled={locked || changed || (!draft.text.trim() && !queued?.uploads?.length) || draft.text === draft.original}
           onClick={() => void changeQueue(draft.id, draft.original, draft.text)}>수정 저장</button>
-          : <button type="button" className="primary" disabled={locked || sendDisabled || draft.unconfirmed || !draft.text.trim()}
+          : <button type="button" className="primary" disabled={locked || sendDisabled || draft.unconfirmed || (!draft.text.trim() && !draft.uploads?.length)}
             onClick={() => void requeue(draft)}>다시 큐에 추가</button>}
         <button type="button" disabled={pending} onClick={() => { keep();setNotice(""); }}>
           {draft.kind === "editing" ? "닫기" : "초안 버리기"}

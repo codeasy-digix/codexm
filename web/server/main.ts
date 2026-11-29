@@ -11,6 +11,7 @@ import { ChatHistoryCache } from "./history-cache";
 import { CacheDatabase } from "./cache-database";
 import { ChatCatalogCache } from "./catalog-cache";
 import { deleteArtifacts, serveArtifact } from "./artifacts";
+import { serveUpload } from "./uploads";
 import { LocalTerminal } from "./local-terminal";
 import { bridgeContract, chatTitle, type ChatThread } from "../imports/contracts/web";
 
@@ -114,6 +115,10 @@ async function body(req: import("node:http").IncomingMessage) {
     if (req.url === "/sw.js") res.setHeader("Cache-Control", "no-cache");
     if (req.url?.startsWith("/artifacts/")) {
       await serveArtifact(req, res, state!, auth, bridge);
+      return;
+    }
+    if (req.url?.startsWith("/uploads/")) {
+      await serveUpload(req, res, state!, auth);
       return;
     }
     if (!isAuth) {
