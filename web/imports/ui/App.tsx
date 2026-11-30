@@ -13,6 +13,7 @@ import { Modal } from "./Modal";
 import { TurnSettings } from "./TurnSettings";
 import { readChatShortcuts } from "./chat-shortcuts";
 import { useCatalog, useChatActivity, useChatHistory, useChatModels } from "./chat-hooks";
+import { useMobileSidebarSwipe } from "./sidebar-swipe";
 import { SidebarChat } from "./SidebarChat";
 import { WorkspaceSettings } from "./WorkspaceSettings";
 import { FolderPicker } from "./FolderPicker";
@@ -90,6 +91,7 @@ export function App() {
   const projectNames = new Map<string, number>();
   for (const p of projects) projectNames.set(p.name, (projectNames.get(p.name) ?? 0) + 1);
   const scroll=useRef<HTMLDivElement>(null),stick=useRef(true),anchor=useRef<{height:number;top:number;thread:string;revision:number}|null>(null);
+  useMobileSidebarSwipe(scroll, ready && !desktop && !sidebar && !dialog && !menu, setSidebar);
   const viewed = useRef(new Map<string, { chat: ChatThread; top: number; bottom: boolean }>());
   const viewport = useRef({ thread: "", restored: false });
   const hasHistory = !!history;

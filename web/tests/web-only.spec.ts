@@ -10,6 +10,67 @@ const url = process.env.CODEXM_WEB_TEST_URL;
 test.skip(!fixture || !binary || !url || process.env.CODEXM_WEB_TEST_MODE !== "web-only",
   "requires the isolated web-only app and official runtime");
 
+test("a half-width mobile edge swipe opens the sidebar and stays in the current chat", async ({ browser }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    const touch = await context.newCDPSession(page);
+    execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
+      stdio: "pipe", env: { ...process.env, HOME: config.home },
+    });
+    await page.goto(url!);
+    await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
+    await page.getByRole("button", { name: "연결", exact: true }).click();
+    const menu = page.locator(".menu-toggle");
+    const sidebar = page.getByRole("complementary", { name: "탐색" });
+    const transcript = page.getByLabel("대화 내용");
+    const centerY = async () => {
+      const bounds = (await transcript.boundingBox())!;
+      return Math.round(bounds.y + bounds.height / 2);
+    };
+    async function swipe(x: number, startY: number, dx: number, dy: number) {
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y: startY }] });
+      for (let step = 1; step <= 12; step++) {
+        await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [
+          { x: x + dx * step / 12, y: startY + dy * step / 12 },
+        ] });
+      }
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    expect(await page.locator("html").evaluate(element => getComputedStyle(element).overscrollBehaviorX)).toBe("none");
+    // Use the area just inside the OS gesture region on phones that reserve it.
+    await swipe(32, await centerY(), 205, 0);
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    await sidebar.getByRole("link", { name: /긴 이력 페이지 테스트/ }).click();
+    await expect(page.getByRole("heading", { name: "긴 이력 페이지 테스트", exact: true })).toBeVisible();
+    await expect(transcript.locator(".turn").first()).toBeAttached();
+    const address = page.url();
+    const historyLength = await page.evaluate(() => history.length);
+    const y = await centerY();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await swipe(4, y, 205, 4);
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    await expect(sidebar.getByLabel("채팅 검색")).toBeVisible();
+    await sidebar.getByRole("button", { name: "메뉴 닫기", exact: true }).click();
+    await swipe(4, y, 175, 0);
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await swipe(88, y, 210, 0);
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await transcript.evaluate(node => { node.scrollTop = 0; });
+    await swipe(32, y, 3, -140);
+    await expect.poll(() => transcript.evaluate(node => node.scrollTop)).toBeGreaterThan(40);
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(page).toHaveURL(address);
+    expect(await page.evaluate(() => history.length)).toBe(historyLength);
+    await page.goBack();
+    await expect(page).toHaveURL(url! + "/");
+  } finally {
+    await context.close();
+  }
+});
+
 test("installed web push recovers an existing enrollment and handles proxy errors and expiration", async ({ page }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {

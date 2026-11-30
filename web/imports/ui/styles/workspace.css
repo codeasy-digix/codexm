@@ -84,6 +84,9 @@ button:hover { background: var(--hover); }
 @media (max-width: 979px) {
   .brand .gui-quit-button + span { display: none; }
 }
+@media (max-width: 979px) and (any-pointer: coarse) {
+  :root:has(.chat-app) { overscroll-behavior-x: none; }
+}
 .sidebar-footer { border-color: var(--line); }
 .sections button[aria-pressed="true"], .sidebar button.selected { background: var(--row-current); color: var(--accent); }
 .chat-header-controls select { color: inherit; }
