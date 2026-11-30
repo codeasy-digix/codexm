@@ -24,7 +24,8 @@ export class WebChatOwnership {
   private starting?: Promise<void>;
   private readonly owners = new Map<string, string>();
 
-  constructor(private readonly dir: string, private readonly inventory: () => Promise<unknown>) {}
+  constructor(private readonly dir: string, private readonly inventory: () => Promise<unknown>,
+    private readonly native?: { owns: (thread: string) => boolean | undefined; refresh: () => Promise<void> }) {}
 
   ready(): Promise<void> {
     if (this.legacy) return Promise.resolve();
@@ -72,18 +73,34 @@ export class WebChatOwnership {
     } finally { unlinkSync(draft); }
   }
 
-  owns(principal: string, value: unknown) {
+  private permission(principal: string, value: unknown): boolean | undefined {
     if (!this.legacy || typeof value !== "string") return false;
     const thread = chatIdFromPath("/chat/" + value);
     if (!thread || value.toLowerCase() !== thread) return false;
     let owner = this.owners.get(thread);
     if (!owner) {
-      if (this.legacy.has(thread)) return principal === webAdmin;
       try { owner = readFileSync(join(this.dir, "ownership-v1", thread), "utf8"); }
-      catch { return false; }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT" || principal !== webAdmin) return false;
+        // The snapshot covers pre-upgrade history. A verified native catalog
+        // row covers local chats opened later by the desktop or CLI.
+        return this.legacy.has(thread) ? true : this.native?.owns(thread);
+      }
       if (owner !== webAdmin && !/^[0-9a-f]{64}$/.test(owner)) return false;
       this.owners.set(thread, owner);
     }
     return owner === principal;
+  }
+
+  owns(principal: string, value: unknown) {
+    return this.permission(principal, value) === true;
+  }
+
+  async permits(principal: string, value: unknown) {
+    await this.ready();
+    const current = this.permission(principal, value);
+    if (current !== undefined || !this.native) return current === true;
+    await this.native.refresh().catch(() => {});
+    return this.owns(principal, value);
   }
 }

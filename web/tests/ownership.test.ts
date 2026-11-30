@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -64,4 +64,37 @@ test("an invalid legacy snapshot never grants access or triggers another migrati
   await assert.rejects(store.ready());
   assert.equal(scanned, false);
   assert.equal(store.owns(webAdmin, ids[0]), false);
+});
+
+test("new native chats join the primary catalog as it refreshes while explicit owners retain precedence", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "codexm-ownership-live-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const meta = { accounts: [], projects: [], defaultCwd: "/fixture" };
+  let latest = false;
+  let refreshes = 0;
+  const cache = new ChatCatalogCache(new CacheDatabase(dir), async () => ({
+    revision: latest ? "updated" : "starting", meta,
+    rows: (latest ? ids.slice(0, 4) : ids.slice(0, 1)).map((id, index) => ({
+      at: index, position: index, nativeOwner: index === 1 || index === 3,
+      thread: { id, cwd: "/fixture", updatedAt: index, status: { type: "notLoaded" } },
+    })).reverse(),
+  }));
+  const access = new WebChatOwnership(dir, async () => [ids[0]], {
+    owns: id => cache.isNativeOwner(id), refresh: () => { refreshes++; return cache.refresh(true); },
+  });
+  await access.ready();
+  const root = join(dir, "ownership-v1");
+  writeFileSync(join(root, ids[3]), member);
+  assert.equal(access.owns(webAdmin, ids[1]), false);
+  latest = true;
+  assert.equal(await access.permits(webAdmin, ids[1]), true);
+  assert.equal(await access.permits(webAdmin, ids[2]), false);
+  assert.equal(await access.permits(webAdmin, ids[3]), false);
+  assert.equal(await access.permits(member, ids[1]), false);
+  assert.equal(await access.permits(member, ids[3]), true);
+  assert.equal(refreshes, 1);
+  const catalog = await cache.read({}, { id: webAdmin, owns: id => access.owns(webAdmin, id) });
+  assert.deepEqual(catalog.threads.map(chat => chat.id), [ids[1], ids[0]]);
+  assert.equal("nativeOwner" in catalog.threads[0], false);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "legacy.json"), "utf8")), [ids[0]]);
 });

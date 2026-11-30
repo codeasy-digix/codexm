@@ -28,10 +28,13 @@ const bridge = new BridgeClient(
   process.env.CODEXM_BINARY || "",
   process.env.CODEXM_CONFIG || "",
 );
-const ownership = new WebChatOwnership(state, () => bridge.call("web.legacyThreads"));
 const database = new CacheDatabase(state);
 const historyCache = new ChatHistoryCache(database);
 const catalogCache = new ChatCatalogCache(database, cursor => bridge.call("web.catalogIndex", { cursor }));
+const ownership = new WebChatOwnership(state, () => bridge.call("web.legacyThreads"), {
+  owns: thread => catalogCache.isNativeOwner(thread),
+  refresh: () => catalogCache.refresh(),
+});
 const terminal = new LocalTerminal(process.env.CODEXM_WEB_TERMINAL_PTY || "", auth,
   thread => bridge.call("web.thread", { thread_id: thread }), async () => {
     const catalog = await catalogCache.read({ limit: 1 });
@@ -76,8 +79,8 @@ const owner = (id?: string) => identity(id).browser;
 const chatNotFound = () => new Meteor.Error("chat_not_found", "채팅을 찾을 수 없습니다.");
 async function canAccessThread(session: string, thread: string) {
   try {
-    await ownership.ready();
-    return ownership.owns(auth.principal(session), thread);
+    const principal = auth.principal(session);
+    return await ownership.permits(principal, thread) && auth.principal(session) === principal;
   } catch { return false; }
 }
 function bridgeError(error: unknown) {
@@ -280,9 +283,8 @@ Meteor.methods({
     if (!params || typeof params !== "object" || Array.isArray(params))
       throw new Meteor.Error("invalid_input");
     this.unblock();
-    await ownership.ready();
+    if (!await ownership.permits(principal, params.thread_id)) throw chatNotFound();
     owner(this.connection?.id);
-    if (!ownership.owns(principal, params.thread_id)) throw chatNotFound();
     const page = await historyCache.peek(params, thread => bridge.call("web.historyVersion", { thread_id: thread }, browser));
     owner(this.connection?.id);
     return page;
@@ -317,7 +319,8 @@ Meteor.methods({
       await ownership.ready();
       owner(this.connection?.id);
       if (webThreadMethods.has(method) && !(method === "web.activity" && !params.thread_id) &&
-          !ownership.owns(principal, params.thread_id)) throw chatNotFound();
+          !await ownership.permits(principal, params.thread_id)) throw chatNotFound();
+      owner(this.connection?.id);
       // Only the authenticated session can supply a web principal. Member
       // chats use the shared default login in their restricted workspace.
       params = { ...params, web_principal: principal };

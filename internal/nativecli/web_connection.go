@@ -114,7 +114,12 @@ func (w *WebChat) chatConnection(ctx context.Context, account string, member boo
 		args = append(args, "-c", "thread_unload_delay_secs=0")
 	}
 	cmd := exec.Command(r.Binary, append(args, "app-server", "--listen", "stdio://")...)
-	cmd.Env, cmd.Dir = environment(w.c, runtimeAccount), home
+	// A foreground web launch can inherit the desktop's originator. Let the
+	// app-server use its initialized CodexM identity for new web chats.
+	cmd.Env = slices.DeleteFunc(environment(w.c, runtimeAccount), func(s string) bool {
+		return strings.HasPrefix(s, "CODEX_INTERNAL_ORIGINATOR_OVERRIDE=")
+	})
+	cmd.Dir = home
 	if err := os.MkdirAll(home, 0700); err != nil {
 		return nil, err
 	}

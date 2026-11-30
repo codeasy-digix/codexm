@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const url = process.env.CODEXM_WEB_TEST_URL;
@@ -29,6 +29,7 @@ async function create(page: Page, prompt: string) {
 }
 
 test("separate logins can use only their own web chats, including cached data and files", async ({ browser }) => {
+  test.setTimeout(90_000);
   const data = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   const logins = JSON.parse(readFileSync(credentials!, "utf8"));
   const ownerContext = await browser.newContext();
@@ -53,6 +54,22 @@ test("separate logins can use only their own web chats, including cached data an
     expect(archive.result?.threads.some((chat: { id: string }) => chat.id === data.archived)).toBe(true);
     expect((await call(member, "web.catalog", { archived: true })).result?.total).toBe(0);
     expect((await call(member, "web.thread", { thread_id: data.archived })).code).toBe("chat_not_found");
+
+    // The first catalog ready call above has already frozen the legacy list.
+    const additionsPath = join(fixture!, "new-catalog-chats.json");
+    writeFileSync(join(fixture!, "create-new-catalog-chats"), "");
+    await expect.poll(() => existsSync(additionsPath)).toBe(true);
+    const { native, orphan } = JSON.parse(readFileSync(additionsPath, "utf8"));
+    const recorded = JSON.parse(readFileSync(join(data.state, "ownership-v1", "legacy.json"), "utf8"));
+    expect(recorded).not.toContain(native);
+    expect(recorded).not.toContain(orphan);
+    expect((await call(owner, "web.thread", { thread_id: native })).result?.id).toBe(native);
+    expect((await call(owner, "web.history", { thread_id: native })).result?.thread.id).toBe(native);
+    expect((await call(owner, "web.thread", { thread_id: orphan })).code).toBe("chat_not_found");
+    expect((await call(member, "web.thread", { thread_id: native })).code).toBe("chat_not_found");
+    await owner.reload();
+    await expect(chats(owner).getByText("최근 생성한 데스크톱 채팅", { exact: true })).toBeVisible();
+    await expect(chats(member).getByText("최근 생성한 데스크톱 채팅", { exact: true })).toHaveCount(0);
 
     const ownerID = await create(owner, "OWNER_WEB_MEMBER_FIXTURE_MARKER");
     const memberID = await create(member, "MEMBER_WEB_FIXTURE_MARKER");

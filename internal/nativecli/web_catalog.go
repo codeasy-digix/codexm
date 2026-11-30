@@ -190,6 +190,7 @@ type webCatalogRow struct {
 	Thread        WebThread `json:"thread"`
 	At            int64     `json:"at"`
 	NativeProject string    `json:"nativeProject,omitempty"`
+	NativeOwner   bool      `json:"nativeOwner"`
 	Position      int64     `json:"position"`
 }
 
@@ -233,7 +234,7 @@ func (w *WebChat) readCatalog(ctx context.Context) (*webCatalogExport, error) {
 			continue
 		}
 		rows = append(rows, webCatalogRow{Thread: catalogWebThread(e, desktop, prefs),
-			At: e.UpdatedAt, NativeProject: e.ProjectID, Position: e.SectionPosition})
+			At: e.UpdatedAt, NativeProject: e.ProjectID, NativeOwner: nativeOwnerChat(w.c, e), Position: e.SectionPosition})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if rows[i].At != rows[j].At {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/codeasy-digix/codexm/internal/accounts"
+	"github.com/codeasy-digix/codexm/internal/catalog"
 	"github.com/codeasy-digix/codexm/internal/config"
 	cr "github.com/codeasy-digix/codexm/internal/runtime"
 )
@@ -27,6 +28,7 @@ func TestWebChatBrowserFixture(t *testing.T) {
 	if !filepath.IsAbs(output) {
 		t.Skip("requires an isolated browser fixture output directory")
 	}
+	t.Setenv("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "Codex Desktop")
 	f := newGUIControlFixtureDuration(t, "unix", 45*time.Minute, func(f *guiControlFixture) {
 		setupWebFixtureLogins(t, f, "first-browser-login", "second-browser-login")
 		if _, err := accounts.SetNativeDefault(f.c, "first-browser-login"); err != nil {
@@ -194,6 +196,7 @@ func TestWebChatBrowserFixture(t *testing.T) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	foreignReleased, progressReleased, catchupSaved, relayAccepted := false, false, false, false
+	newCatalogChats := false
 	catalogSteps := []struct{ event, title string }{
 		{"login", "원본에서 갱신한 목록 · 접속"},
 		{"open", "원본에서 갱신한 목록 · 채팅 진입"},
@@ -205,6 +208,25 @@ func TestWebChatBrowserFixture(t *testing.T) {
 		case <-f.ctx.Done():
 			t.Fatal("browser fixture timed out")
 		case <-ticker.C:
+			if _, err := os.Stat(filepath.Join(output, "create-new-catalog-chats")); err == nil && !newCatalogChats {
+				native := f.thread()
+				f.start(native, "최근 생성한 데스크톱 채팅")
+				f.completed(native, 1)
+				if err := f.client.Call(f.ctx, "thread/name/set", map[string]any{
+					"threadId": native, "name": "최근 생성한 데스크톱 채팅",
+				}, nil); err != nil {
+					t.Fatal(err)
+				}
+				orphan := createBrowserUnregisteredChat(f)
+				saved, err := json.Marshal(map[string]string{"native": native, "orphan": orphan})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = config.AtomicWrite(filepath.Join(output, "new-catalog-chats.json"), saved, 0600); err != nil {
+					t.Fatal(err)
+				}
+				newCatalogChats = true
+			}
 			if catalogStep < len(catalogSteps) {
 				step := catalogSteps[catalogStep]
 				if _, err := os.Stat(filepath.Join(output, "rename-catalog-"+step.event)); err == nil {
@@ -261,4 +283,35 @@ func TestWebChatBrowserFixture(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A real CodexM web connection must use its own identity even when the
+// launcher inherited the desktop's originator.
+func createBrowserUnregisteredChat(f *guiControlFixture) string {
+	f.t.Helper()
+	w := NewWebChat(f.ctx, f.c)
+	defer w.Close()
+	conn, err := w.connection(f.ctx, "default")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer w.releaseConnection(conn)
+	chat, err := w.createWebThread(f.ctx, conn, f.cmd.Dir, "", "")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := conn.client.Call(f.ctx, "turn/start", map[string]any{
+		"threadId": chat.ID, "input": cr.TextInput("Unregistered app-server fixture"),
+	}, nil); err != nil {
+		f.t.Fatal(err)
+	}
+	f.completed(chat.ID, 1)
+	entry, err := catalog.Lookup(f.ctx, f.c.Runtime.SharedCodexHome, chat.ID)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if entry.Originator != "codexm" {
+		f.t.Fatalf("web connection recorded the wrong originator: %q", entry.Originator)
+	}
+	return chat.ID
 }

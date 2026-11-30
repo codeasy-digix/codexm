@@ -71,3 +71,25 @@ func (w *WebChat) legacyThreadIDs(ctx context.Context) ([]string, error) {
 	}
 	return ids, nil
 }
+
+func nativeOwnerChat(c config.Config, entry catalog.Entry) bool {
+	// An app-server can use the generic CLI originator with a vscode source.
+	// Match the native client and source together so that never grants access.
+	var local bool
+	switch entry.Originator {
+	case "Codex Desktop", "codex-tui":
+		local = entry.Source == "cli" || entry.Source == "vscode"
+	case "codex_vscode":
+		local = entry.Source == "vscode"
+	case "codex_cli_rs":
+		local = entry.Source == "cli"
+	case "codex_exec":
+		local = entry.Source == "exec"
+	}
+	if !local {
+		return false
+	}
+	memberRoot := filepath.Join(c.StateDir(), "web", "member-work")
+	relative, err := filepath.Rel(memberRoot, entry.Cwd)
+	return err == nil && !filepath.IsLocal(relative)
+}

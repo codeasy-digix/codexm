@@ -193,3 +193,52 @@ func TestWebCatalogUsesNativeRecentActivity(t *testing.T) {
 		t.Fatalf("cached catalog lost native recency, got %#v", first)
 	}
 }
+
+func TestWebCatalogFlagsOnlyVerifiedLocalChats(t *testing.T) {
+	w, home := desktopCatalogFixture(t)
+	db, err := sql.Open("sqlite", filepath.Join(home, "state_5.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(`ALTER TABLE threads ADD COLUMN originator TEXT`); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(w.c.StateDir(), "web", "member-work", "member-fixture")
+	cases := []struct {
+		source, originator, cwd string
+		trusted                 bool
+	}{
+		{"vscode", "Codex Desktop", "/workspace/main", true},
+		{"vscode", "codex-tui", "/workspace/main", true},
+		{"exec", "codex_exec", "/workspace/main", true}, // This fixture row is pinned.
+		{"cli", "codex_cli_rs", "/workspace/main", true},
+		{"vscode", "codexm", dir, false},
+		{"vscode", "Codex Desktop", dir, false},
+		{"vscode", "codex_cli_rs", "/workspace/main", false},
+		{"vscode", "codexm", "/workspace/main", false},
+	}
+	expected := make(map[string]bool, len(cases))
+	for index, item := range cases {
+		id := fmt.Sprintf("10000000-0000-4000-8000-%012d", index)
+		if _, err := db.Exec(`UPDATE threads SET source=?, originator=?, cwd=? WHERE id=?`, item.source, item.originator, item.cwd, id); err != nil {
+			t.Fatal(err)
+		}
+		expected[id] = item.trusted
+	}
+	index, err := w.readCatalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range index.rows {
+		if trusted, ok := expected[row.Thread.ID]; ok {
+			if row.NativeOwner != trusted {
+				t.Errorf("native ownership for %s = %v, want %v", row.Thread.ID, row.NativeOwner, trusted)
+			}
+			delete(expected, row.Thread.ID)
+		}
+	}
+	if len(expected) != 0 {
+		t.Fatalf("fixture rows missing from export: %v", expected)
+	}
+}

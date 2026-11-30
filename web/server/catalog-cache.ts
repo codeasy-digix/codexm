@@ -3,11 +3,11 @@ import { chatIdFromPath, type Catalog, type ChatThread } from "../imports/contra
 import type { CacheDatabase } from "./cache-database";
 
 type Metadata = Omit<Catalog, "threads" | "pinned" | "nextCursor" | "total">;
-type Row = { thread: ChatThread; at: number; position: number; nativeProject?: string };
+type Row = { thread: ChatThread; at: number; position: number; nativeProject?: string; nativeOwner?: boolean };
 type IndexPage = { revision: string; rows: Row[]; meta?: Metadata; nextCursor?: string };
 type Manifest = { _id: "current"; generation: string; meta: Metadata; pages: number; digest: string };
 type Chunk = { _id: string; generation: string; index: number; rows: Row[] };
-type Index = { meta: Metadata; rows: Row[]; pinned: ChatThread[]; digest: string };
+type Index = { meta: Metadata; rows: Row[]; pinned: ChatThread[]; nativeOwners: Map<string, boolean>; digest: string };
 type CatalogScope = { id: string; owns: (id: string) => boolean; metadata?: Metadata };
 const refreshCooldownMs = 12_000;
 
@@ -16,7 +16,11 @@ function assemble(meta: Metadata, chunks: Row[][], digest: string): Index {
   const pinned = rows.filter(({ thread }) => thread.pinned && !thread.archived)
     .sort((a, b) => a.position - b.position || a.thread.id.localeCompare(b.thread.id))
     .map(({ thread }) => thread);
-  return { meta, rows, pinned, digest };
+  const nativeOwners = new Map<string, boolean>();
+  for (const row of rows) {
+    if (typeof row.nativeOwner === "boolean") nativeOwners.set(row.thread.id, row.nativeOwner);
+  }
+  return { meta, rows, pinned, nativeOwners, digest };
 }
 
 function queryString(params: Record<string, unknown>, key: string, max: number) {
@@ -70,6 +74,10 @@ export class ChatCatalogCache {
   private attemptedAt = 0;
 
   constructor(private readonly database: CacheDatabase, private readonly nativePage: (cursor: string) => Promise<IndexPage>) {}
+
+  isNativeOwner(thread: string) {
+    return this.index?.nativeOwners.get(thread);
+  }
 
   private hydrate() {
     return this.hydration ??= (async () => {
