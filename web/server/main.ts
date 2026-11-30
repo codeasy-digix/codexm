@@ -289,6 +289,26 @@ Meteor.methods({
     owner(this.connection?.id);
     return page;
   },
+  async "codexm.prefetchHistory"(params: Record<string, unknown>) {
+    const connection = this.connection?.id;
+    const { browser, principal } = identity(connection);
+    if (!params || typeof params !== "object" || Array.isArray(params) || JSON.stringify(params).length > 8192)
+      throw new Meteor.Error("invalid_input");
+    this.unblock();
+    await ownership.ready();
+    if (!ownership.owns(principal, params.thread_id)) throw chatNotFound();
+    const stillSignedIn = () => {
+      const current = identity(connection);
+      return current.browser === browser && current.principal === principal;
+    };
+    const idle = () => stillSignedIn() && !bridge.busy;
+    const page = await historyCache.prefetch(params,
+      thread => idle() ? bridge.call("web.historyVersion", { thread_id: thread }, browser) : Promise.resolve(null),
+      (thread, revision) => idle() ? bridge.call("web.historyPage", { thread_id: thread, history_revision: revision }, browser) : Promise.resolve(null),
+    );
+    if (!stillSignedIn()) throw chatNotFound();
+    return page;
+  },
   async "codexm.call"(
     method: string,
     params: Record<string, unknown>,

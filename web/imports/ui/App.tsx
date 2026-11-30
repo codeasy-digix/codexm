@@ -13,6 +13,7 @@ import { Modal } from "./Modal";
 import { TurnSettings } from "./TurnSettings";
 import { readChatShortcuts } from "./chat-shortcuts";
 import { useCatalog, useChatActivity, useChatHistory, useChatModels } from "./chat-hooks";
+import { useHistoryPrefetch } from "./history-prefetch";
 import { useMobileSidebarSwipe } from "./sidebar-swipe";
 import { SidebarChat } from "./SidebarChat";
 import { WorkspaceSettings } from "./WorkspaceSettings";
@@ -54,6 +55,7 @@ export function App() {
   const sidebarShortcut = platformModifier === "Meta" ? "⌘B" : "Ctrl+B";
   const terminalEnabled = data.terminalAvailable === true;
   const searchInput = useRef<HTMLInputElement>(null);
+  const chatList = useRef<HTMLDivElement>(null);
   const [turnSelections, setTurnSelections] = useState<Record<string, TurnSelection>>({});
   const [shortcuts, setShortcuts] = useState(readChatShortcuts);
   const [dialog,setDialog]=useState<Dialog|null>(null),[menu,setMenu]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
@@ -65,7 +67,7 @@ export function App() {
   const projects=[...(catalog?.projects||[]),...(catalog?.otherProjects||[])];
   const selectedProject = projects.find(p => p.id === project);
   const newChatReady = !!catalog && (!project || !!selectedProject);
-  const chatState=useChatHistory(ready, selected, account, access.online);
+  const chatState=useChatHistory(ready, selected, account, access.online, access.principal);
   const history=chatState.history?.thread.id===selected?.id?chatState.history:undefined;
   const fileState = useChatFiles(ready, access.online, selected?.id ?? "", history?.turns, dialog?.kind === "files" && dialog.chat.id === selected?.id);
   const activity = useChatActivity(ready, selected?.id || "", account);
@@ -114,7 +116,10 @@ export function App() {
   const isArchived=history?.thread.archived??selected?.archived??false;
   const terminalProject = threadId ? selected?.projectId ?? history?.thread.projectId ?? "" : project;
   const modelState = useChatModels(ready && ((!!selected && !isArchived) || dialog?.kind === "settings"), account, history?.loginGeneration);
-  const displayChats=section==="pinned"?(catalog?.pinned||[]).filter(c=>`${chatTitle(c)} ${c.cwd}`.toLowerCase().includes(query.toLowerCase())):catalog?.threads||[];
+  const displayChats = useMemo(() => section === "pinned" ? (catalog?.pinned ?? []).filter(c =>
+    `${chatTitle(c)} ${c.cwd}`.toLowerCase().includes(query.toLowerCase())) : catalog?.threads ?? [],
+  [section, query, catalog?.pinned, catalog?.threads]);
+  useHistoryPrefetch(chatList, displayChats, threadId, sidebarOpen, ready && access.online, access.principal, chatState.prefetch);
 
   useEffect(()=>{
     if (access.status === "anonymous") {
@@ -362,7 +367,7 @@ export function App() {
         <button aria-label="프로젝트 추가" onClick={() => openDialog({kind:"project"})}>＋</button>
       </div>}
       <div className="list-heading"><span>{section==="pinned"?"고정한 채팅":section==="archived"?"보관된 채팅":project?`${selectedProject?.name || "프로젝트"} 채팅`:"전체 채팅"}</span>{catalogState.loading&&<small>갱신 중</small>}</div>
-      <div className="chat-list" aria-label="채팅 목록">{displayChats.map(chat =>
+      <div className="chat-list" aria-label="채팅 목록" ref={chatList}>{displayChats.map(chat =>
         <SidebarChat key={chat.id} chat={chat} selected={chat.id === threadId} pinnedTab={section === "pinned"}
           busy={pinPending.includes(chat.id)} known={activity.writersKnown}
           activity={chat.id === selected?.id ? openActivity : activity.threads?.[chat.id]}

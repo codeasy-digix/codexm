@@ -61,6 +61,7 @@ export class ChatHistoryCache {
   private readonly threadWrites = new Map<string, Promise<unknown>>();
   private retryAfter = 0;
   private scanning = false;
+  private prefetching = false;
   private lastThread = "";
 
   constructor(private readonly database: CacheDatabase) {}
@@ -110,6 +111,34 @@ export class ChatHistoryCache {
     const revision = await nativeVersion(key.thread);
     if (revision !== saved.revision) return null;
     return historyBasis(params) ? pageDelta(saved.page, revision, { turns: [] }) : saved.page;
+  }
+
+  // Prefetch only the latest page. An open chat, a write, or the existing
+  // backfill for this thread takes precedence over speculative work.
+  async prefetch(
+    params: Record<string, unknown>,
+    nativeVersion: (thread: string) => Promise<string | null>,
+    nativePage: (thread: string, revision: string) => Promise<NativePage | null>,
+  ): Promise<ChatHistoryPage | null> {
+    const latest = { thread_id: params.thread_id, history_basis: params.history_basis };
+    const key = pageKey(latest);
+    if (!key || this.prefetching || this.threadWrites.has(key.thread)) return null;
+    const basis = historyBasis(latest) ?? { turns: [] };
+    this.prefetching = true;
+    try {
+      return await this.withThread(key.thread, async () => {
+        const revision = await nativeVersion(key.thread);
+        if (!revision || !revisionPattern.test(revision)) return null;
+        if (revision === basis.revision) return { turns: [], sync: { revision, unchanged: true } };
+        const cached = await this.load(key);
+        if (cached?.revision === revision) return pageDelta(cached.page, revision, basis);
+        const fetched = await nativePage(key.thread, revision);
+        if (fetched?.historyRevision !== revision || !fetched.turns?.length) return null;
+        const page = { turns: fetched.turns, nextCursor: fetched.nextCursor };
+        await this.save(key, revision, page);
+        return pageDelta(page, revision, basis);
+      });
+    } finally { this.prefetching = false; }
   }
 
   async read(params: Record<string, unknown>, nativeRead: (revision: string) => Promise<NativeHistory>): Promise<ChatHistoryUpdate> {

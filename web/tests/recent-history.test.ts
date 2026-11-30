@@ -59,3 +59,31 @@ test("revisited transcripts are retained within the browser memory cap", () => {
   memory.clear();
   assert.equal(memory.peek("0"), undefined);
 });
+
+test("prefetch reads a cold latest page, keeps a fresh revision, and returns only changed turns", async () => {
+  const cache = new ChatHistoryCache({ get: () => undefined } as unknown as CacheDatabase);
+  let revision = "a".repeat(64);
+  let turns = [turn("a")];
+  let reads = 0;
+  const nativeVersion = async () => revision;
+  const nativePage = async () => {
+    reads++;
+    return { turns, historyRevision: revision, nextCursor: null };
+  };
+  const request = { thread_id: thread.id };
+  const cold = await cache.prefetch(request, nativeVersion, nativePage);
+  assert.deepEqual(cold?.turns.map(item => item.id), ["a"]);
+  const warmRequest = { ...request, history_basis: transcriptBasis(cold!) };
+  const warm = await cache.prefetch(warmRequest, nativeVersion, nativePage);
+  assert.equal(warm?.sync?.unchanged, true);
+  assert.equal(reads, 1);
+
+  revision = "b".repeat(64);
+  turns = [...turns, turn("b")];
+  const changed = await cache.prefetch(warmRequest, nativeVersion, nativePage);
+  assert.deepEqual(changed?.turns.map(item => item.id), ["b"]);
+  assert.deepEqual(changed?.sync?.order?.map(item => item.id), ["a", "b"]);
+  assert.equal(reads, 2);
+  assert.equal(await cache.prefetch(request, async () => null, nativePage), null);
+  assert.equal(reads, 2);
+});

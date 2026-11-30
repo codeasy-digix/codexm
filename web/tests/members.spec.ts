@@ -10,8 +10,9 @@ test.skip(!url || !fixture || !credentials || process.env.CODEXM_WEB_TEST_MODE !
 
 function call(page: Page, method: string, params: Record<string, unknown> = {}) {
   return page.evaluate(({ method, params }) => new Promise<{ code?: string; reason?: string; result?: any }>(resolve => {
-    const request = method === "codexm.cachedHistory" ? [params] : [method, params, crypto.randomUUID()];
-    (window as any).Meteor.apply(method === "codexm.cachedHistory" ? method : "codexm.call", request,
+    const direct = method === "codexm.cachedHistory" || method === "codexm.prefetchHistory";
+    const request = direct ? [params] : [method, params, crypto.randomUUID()];
+    (window as any).Meteor.apply(direct ? method : "codexm.call", request,
       { noRetry: true }, (error: any, result: any) => resolve({ code: error?.error, reason: error?.reason, result }));
   }), { method, params });
 }
@@ -82,7 +83,7 @@ test("separate logins can use only their own web chats, including cached data an
       await expect.poll(scoped).toContain(mine);
       expect(await scoped()).not.toContain(theirs);
       expect((await call(page, "web.history", { thread_id: mine })).result?.thread.id).toBe(mine);
-      for (const method of ["web.thread", "web.history", "web.activity", "codexm.cachedHistory", "web.items",
+      for (const method of ["web.thread", "web.history", "web.activity", "codexm.cachedHistory", "codexm.prefetchHistory", "web.items",
         "web.send", "web.fork", "web.archive", "web.rename", "web.queueResume", "web.artifacts"]) {
         expect((await call(page, method, { thread_id: theirs, web_principal: "owner" })).code, method).toBe("chat_not_found");
       }

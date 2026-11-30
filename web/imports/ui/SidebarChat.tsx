@@ -32,7 +32,7 @@ export function SidebarChat({ chat, selected, pinnedTab, busy, known, activity, 
   const canToggle = !chat.archived && (pinnedTab || !chat.pinned);
   const pinLabel = pinnedTab ? "고정 해제" : "고정하기";
   const archiveLabel = chat.archived ? "보관 해제" : "보관하기";
-  return <div className={`sidebar-chat-row${selected ? " is-current" : ""}`} role="group" aria-label={name}>
+  return <div className={`sidebar-chat-row${selected ? " is-current" : ""}`} role="group" aria-label={name} data-chat-thread={chat.id}>
     <a href={chatPath(chat.id)} aria-current={selected ? "page" : undefined} title={name} onClick={event => {
       if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();

@@ -46,6 +46,8 @@ export class RecentHistory {
   private readonly sizes = new WeakMap<object, number>();
   private bytes = 0;
 
+  constructor(private readonly maxPages = 12, private readonly maxBytes = 16 * 1024 * 1024) {}
+
   peek(thread: string) { return this.pages.get(thread)?.page; }
 
   private size(value: object) {
@@ -59,12 +61,11 @@ export class RecentHistory {
   retain(thread: string, page: Transcript) {
     const size = page.turns.reduce((total, turn) => total + this.size(turn), 0) + (page.relayedInputs ? this.size(page.relayedInputs) : 0);
     this.forget(thread);
-    const budget = 16 * 1024 * 1024;
-    if (size > budget) return;
+    if (size > this.maxBytes) return;
     this.pages.set(thread, { page, size });
     this.bytes += size;
     for (const key of this.pages.keys()) {
-      if (this.pages.size <= 12 && this.bytes <= budget) break;
+      if (this.pages.size <= this.maxPages && this.bytes <= this.maxBytes) break;
       this.forget(key);
     }
   }

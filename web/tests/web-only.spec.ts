@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createECDH, randomBytes } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const fixture = process.env.CODEXM_CHAT_GUI_FIXTURE;
@@ -9,6 +9,63 @@ const binary = process.env.CODEXM_CHAT_GUI_BINARY;
 const url = process.env.CODEXM_WEB_TEST_URL;
 test.skip(!fixture || !binary || !url || process.env.CODEXM_WEB_TEST_MODE !== "web-only",
   "requires the isolated web-only app and official runtime");
+
+test("a visible chat warms its latest turns and opens them before the first foreground history response", async ({ page }) => {
+  test.setTimeout(90_000);
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
+    stdio: "pipe", env: { ...process.env, HOME: config.home },
+  });
+  await page.goto(url!);
+  await expect(page.getByLabel("로컬 접속 코드", { exact: true })).toBeVisible();
+  await page.evaluate(thread => {
+    const instrument = window as any;
+    const meteor = instrument.Meteor, apply = meteor.apply;
+    const pages: string[] = instrument.prefetchedPages = [];
+    const pending: Array<() => void> = [];
+    instrument.foreground = [];
+    meteor.apply = function (method: string, args: any[], options: any, callback: any) {
+      if (method === "codexm.prefetchHistory" && args[0]?.thread_id === thread)
+        return apply.call(this, method, args, options, (error: any, history: any) => {
+          if (!error && history?.turns?.length) pages.push(JSON.stringify(history.turns));
+          callback(error, history);
+        });
+      if (method === "codexm.cachedHistory" && args[0]?.thread_id === thread)
+        instrument.foreground.push(method);
+      if (method === "codexm.call" && args[0] === "web.history" && args[1]?.thread_id === thread) {
+        instrument.foreground.push("web.history");
+        pending.push(() => apply.call(this, method, args, options, callback));
+        return;
+      }
+      return apply.call(this, method, args, options, callback);
+    };
+    instrument.releaseHistory = () => {
+      meteor.apply = apply;
+      for (const send of pending) send();
+    };
+  }, config.catchup);
+  await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
+  await page.getByRole("button", { name: "연결", exact: true }).click();
+  const row = page.getByRole("link", { name: /오프라인 갱신 테스트/ });
+  await expect(row).toBeVisible();
+  const prefetched = () => page.evaluate(() => (window as any).prefetchedPages.join("\n"));
+  await expect.poll(prefetched, { timeout: 25_000 }).toContain("브라우저가 열리기 전 이력");
+
+  writeFileSync(join(fixture!, "append-offline-history"), "", { mode: 0o600 });
+  await expect.poll(() => existsSync(join(fixture!, "appended-offline-history"))).toBe(true);
+  await page.evaluate(() => new Promise<void>((resolve, reject) =>
+    (window as any).Meteor.apply("codexm.refreshCatalog", [], { noRetry: true }, (error: Error | null) => error ? reject(error) : resolve())));
+  const latest = "웹을 닫은 동안 추가된 이력 18";
+  await expect.poll(prefetched, { timeout: 30_000 }).toContain(latest);
+  await expect(page).toHaveURL(url! + "/");
+  expect(await page.evaluate(() => (window as any).foreground)).toEqual([]);
+
+  await row.click();
+  await expect(page.getByText(latest, { exact: true })).toBeVisible({ timeout: 3000 });
+  await expect(page.getByText("최근 대화를 불러오는 중…")).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => (window as any).foreground)).toEqual(["web.history"]);
+  await page.evaluate(() => (window as any).releaseHistory());
+});
 
 test("a half-width mobile edge swipe opens the sidebar and stays in the current chat", async ({ browser }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));

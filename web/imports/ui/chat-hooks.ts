@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, connectionAvailable, method } from "../../client/data";
 import { mergeTurns, workingActivity, type ChatActivitySnapshot, type ChatHistory, type ChatHistoryPage, type ChatHistoryUpdate, type Catalog, type ChatModel, type ChatThread } from "../contracts/web";
 import { RecentHistory, transcriptBasis, updateTranscript, type Transcript } from "./recent-history";
@@ -139,10 +139,14 @@ function cachedPage(thread: string, cursor?: string) {
 
 type HistoryView = { key: string; page?: Transcript; metadata: ChatHistoryUpdate; checkingCache: boolean; refreshing: boolean; older: boolean };
 
-export function useChatHistory(ready: boolean, chat: ChatThread | null, account: string, online: boolean) {
+export function useChatHistory(ready: boolean, chat: ChatThread | null, account: string, online: boolean, principal: string) {
   const thread = chat?.id ?? "";
-  const key = ready && thread ? `${thread}:${account}` : "";
-  const [memory] = useState(() => new RecentHistory());
+  const key = ready && thread ? `${principal}:${thread}:${account}` : "";
+  // Speculative pages cannot evict the conversations and older pages the
+  // user has already read. Both stores are scoped to the logged-in web user.
+  const cache = useMemo(() => ({ viewed: new RecentHistory(), prefetched: new RecentHistory(12, 4 * 1024 * 1024) }), [principal]);
+  const scope = useRef(cache);
+  scope.current = cache;
   const [current, setCurrent] = useState<{ key: string; history: ChatHistory }>();
   const [error, setError] = useState("");
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -150,12 +154,32 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
   const view = useRef<HistoryView>(null);
   const selected = useRef(chat);
   selected.current = chat;
+  const cached = useCallback((id: string) => cache.prefetched.peek(id) ?? cache.viewed.peek(id), [cache]);
 
   const publish = useCallback((run: HistoryView, id: string, page: Transcript) => {
     run.page = page;
-    memory.retain(id, page);
+    cache.viewed.retain(id, page);
+    cache.prefetched.forget(id);
     setCurrent({ key: run.key, history: { ...run.metadata, ...page } });
-  }, [memory]);
+  }, [cache]);
+
+  const prefetch = useCallback(async (chat: ChatThread) => {
+    const previous = cached(chat.id);
+    const patch = await method<ChatHistoryPage | null>("codexm.prefetchHistory", [{
+      thread_id: chat.id, history_basis: transcriptBasis(previous),
+    }]).catch(() => null);
+    if (!patch || scope.current !== cache) return false;
+    const run = view.current;
+    if (cached(chat.id) !== previous || (run?.metadata.thread.id === chat.id && run.page)) return true;
+    const page = updateTranscript(previous, { ...patch, thread: chat, queue: [], pending: [],
+      relayedInputs: previous?.relayedInputs,
+      sync: patch.sync && { ...patch.sync, relayDigest: previous?.sync?.relayDigest },
+    });
+    if (!page) return false;
+    if (run?.metadata.thread.id === chat.id) publish(run, chat.id, page);
+    else cache.prefetched.retain(chat.id, page);
+    return true;
+  }, [cached, cache, publish]);
 
   const refresh = useCallback(async () => {
     const run = view.current;
@@ -189,10 +213,10 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
     setError("");
     setLoadingOlder(false);
     setOlderRevision(0);
-    if (!ready) memory.clear();
+    if (!ready) { cache.viewed.clear(); cache.prefetched.clear(); }
     if (!key || !selected.current) return;
     const run: HistoryView = {
-      key, page: memory.peek(thread), metadata: { thread: selected.current, queue: [], pending: [] },
+      key, page: cached(thread), metadata: { thread: selected.current, queue: [], pending: [] },
       checkingCache: false, refreshing: false, older: false,
     };
     view.current = run;
@@ -216,7 +240,7 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
       clearInterval(timer);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [ready, key, thread, memory, publish, refresh]);
+  }, [ready, key, thread, cache, cached, publish, refresh]);
   useEffect(() => { if (online) void refresh(); }, [online, refresh]);
 
   const loadOlder = useCallback(async () => {
@@ -241,10 +265,11 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
   }, [key, thread, account, publish]);
 
   function forget(id: string) {
-    memory.forget(id);
+    cache.viewed.forget(id);
+    cache.prefetched.forget(id);
     if (view.current?.metadata.thread.id === id) view.current = null;
   }
-  const warm = key ? memory.peek(thread) : undefined;
+  const warm = key ? cached(thread) : undefined;
   const history = key && current?.key === key ? current.history : warm && chat ? { ...warm, thread: chat, queue: [], pending: [] } : undefined;
-  return { history, error, loading: !!key && !history && !error, loadingOlder, olderRevision, refresh, loadOlder, forget };
+  return { history, error, loading: !!key && !history && !error, loadingOlder, olderRevision, refresh, loadOlder, forget, prefetch };
 }
