@@ -183,6 +183,9 @@ export function Composer({ admin, chat, online, account, history, liveTurn, obse
       parameters.gui_handoff = true;
       if (transfer.turn) parameters.turn_id = transfer.turn;
     }
+    if (selectedModel?.fast && mode !== "relay" && (!external || switchAccount || transfer) && (mode === "immediate" || history?.webOnly)) {
+      parameters.service_tier = selection.fast ? "fast" : "default";
+    }
     if (mode === "immediate" && hasOverride && (!external || switchAccount || transfer)) {
       const model = selection.model || selectedModel?.model;
       const effort = selection.effort || inheritedEffort;

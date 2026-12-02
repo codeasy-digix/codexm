@@ -7,12 +7,15 @@ import (
 	"time"
 )
 
+const webFastServiceTier = "priority"
+
 type webModel struct {
 	Model         string   `json:"model"`
 	DisplayName   string   `json:"displayName"`
 	IsDefault     bool     `json:"isDefault"`
 	DefaultEffort string   `json:"defaultEffort"`
 	Efforts       []string `json:"efforts"`
+	Fast          bool     `json:"fast"`
 }
 
 // Cache only the picker fields on this account's existing app-server connection.
@@ -33,13 +36,17 @@ func (c *webConnection) availableModels(ctx context.Context) ([]webModel, error)
 	for range 10 {
 		var page struct {
 			Data []struct {
-				ID            string `json:"id"`
-				Model         string `json:"model"`
-				DisplayName   string `json:"displayName"`
-				IsDefault     bool   `json:"isDefault"`
-				DefaultEffort string `json:"defaultReasoningEffort"`
-				Hidden        bool   `json:"hidden"`
-				Efforts       []struct {
+				ID            string   `json:"id"`
+				Model         string   `json:"model"`
+				DisplayName   string   `json:"displayName"`
+				IsDefault     bool     `json:"isDefault"`
+				DefaultEffort string   `json:"defaultReasoningEffort"`
+				Hidden        bool     `json:"hidden"`
+				SpeedTiers    []string `json:"additionalSpeedTiers"`
+				ServiceTiers  []struct {
+					ID string `json:"id"`
+				} `json:"serviceTiers"`
+				Efforts []struct {
 					Value string `json:"reasoningEffort"`
 				} `json:"supportedReasoningEfforts"`
 			} `json:"data"`
@@ -58,6 +65,10 @@ func (c *webConnection) availableModels(ctx context.Context) ([]webModel, error)
 			}
 			seenModels[model] = true
 			option := webModel{Model: model, DisplayName: entry.DisplayName, IsDefault: entry.IsDefault, DefaultEffort: entry.DefaultEffort, Efforts: []string{}}
+			option.Fast = slices.Contains(entry.SpeedTiers, "fast")
+			for _, tier := range entry.ServiceTiers {
+				option.Fast = option.Fast || tier.ID == webFastServiceTier
+			}
 			for _, effort := range entry.Efforts {
 				if effort.Value != "" && !slices.Contains(option.Efforts, effort.Value) {
 					option.Efforts = append(option.Efforts, effort.Value)

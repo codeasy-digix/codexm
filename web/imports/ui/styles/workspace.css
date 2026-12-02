@@ -186,14 +186,34 @@ button:hover { background: var(--hover); }
 }
 .account-limit { grid-template-columns: 2.3em minmax(0, 1fr) 2.8em; line-height: 1.2; }
 .account-limit :is(meter, .limit-track) { height: 5px; }
+.fast-toggle {
+  height: var(--header-control-height);
+  width: 54px;
+  padding: 0 6px;
+  border-radius: 8px;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--surface);
+  border-color: var(--field-line);
+}
+.fast-toggle[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--tint);
+  border-color: var(--accent);
+}
 @media (min-width: 741px) {
   .chat-header-controls.has-turn-settings {
-    grid-template-columns: minmax(245px, 290px) minmax(0, 178px) minmax(0, 122px);
+    grid-template-columns: minmax(217px, 270px) minmax(0, 165px) auto minmax(0, 112px);
+  }
+  .chat-header-controls.has-turn-settings:not(:has(.account-header)) {
+    grid-template-columns: minmax(0, 165px) auto minmax(0, 112px);
   }
 }
 @media (max-width: 740px) {
   .chat-header-controls { order: 1; flex: 0 0 100%; }
-  .chat-header-controls.has-turn-settings { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+  .chat-header-controls.has-turn-settings { grid-template-columns: minmax(0, 1.35fr) auto minmax(0, 1fr); column-gap: 4px; }
   .has-turn-settings .account-header { grid-column: 1 / -1; }
 }
 

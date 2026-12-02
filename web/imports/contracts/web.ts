@@ -185,10 +185,11 @@ export type ChatModel = {
   isDefault: boolean;
   defaultEffort: string;
   efforts: string[];
+  fast?: boolean;
 };
 
-export type TurnSelection = { model: string; effort: string };
-export const inheritTurnSelection: TurnSelection = { model: "", effort: "" };
+export type TurnSelection = { model: string; effort: string; fast: boolean };
+export const inheritTurnSelection: TurnSelection = { model: "", effort: "", fast: false };
 
 export function resolveTurnSelection(chat: ChatThread, models: ChatModel[], selection: TurnSelection) {
   const chatModel = chat.model ? models.find(model => model.model === chat.model) : models.find(model => model.isDefault);

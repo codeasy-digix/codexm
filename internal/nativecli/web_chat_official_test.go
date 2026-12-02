@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -230,6 +231,105 @@ func TestWebChatOfficialModelSelection(t *testing.T) {
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatal("the isolated model provider did not receive the requested turn")
+}
+
+func TestWebChatOfficialFastMode(t *testing.T) {
+	f := newGUIControlFixtureDuration(t, "stdio", 60*time.Second, func(f *guiControlFixture) {
+		path := filepath.Join(f.c.Runtime.SharedCodexHome, "config.toml")
+		settings, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append([]byte("service_tier='fast'\n"), settings...), 0600); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Setenv("CODEXM_WEB_ONLY", "true")
+	t.Setenv("CODEXM_GUI_FIXTURE_KEY", "fixture-web-fast-mode")
+	w := NewWebChat(f.ctx, f.c)
+	defer w.Close()
+	call := webTestCall(t, w, f.ctx)
+	listed, err := w.Dispatch(f.ctx, Request{Version: 1, Method: "web.models", Params: json.RawMessage(`{}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := listed.([]webModel)
+	index := slices.IndexFunc(models, func(model webModel) bool { return model.Fast })
+	if index < 0 {
+		t.Fatal("the official fixture model catalog advertised no Fast service tier")
+	}
+	created, err := call("web.create", map[string]any{"cwd": f.cmd.Dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread := created["thread"].(map[string]any)["id"].(string)
+	send := func(mode, text, tier string) (map[string]any, error) {
+		input := map[string]any{"thread_id": thread, "mode": mode, "text": text, "service_tier": tier}
+		if mode == "immediate" {
+			input["model"] = models[index].Model
+		}
+		return call("web.send", input)
+	}
+	if _, err := send("immediate", "Unrecognized tier fixture", "priority"); err == nil {
+		t.Fatal("an unsupported web tier was accepted")
+	}
+	if _, err := send("immediate", "GUI_FIXTURE_ACTIVE FAST_TURN_ON", "fast"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-f.active:
+	case <-time.After(8 * time.Second):
+		t.Fatal("Fast turn did not reach the local provider")
+	}
+	if result, err := send("queue", "FAST_TURN_OFF", "default"); err != nil || result["mode"] != "queue" {
+		t.Fatal("standard-speed input did not queue", err)
+	}
+	pending, err := w.readOwnedQueue(thread)
+	if err != nil || len(pending) != 1 || pending[0].ServiceTier != "default" {
+		t.Fatal("the saved queue did not preserve explicit standard speed", err)
+	}
+	f.once.Do(func() { close(f.release) })
+	f.completed(thread, 1)
+	until := time.Now().Add(8 * time.Second)
+	for {
+		if err := w.dispatchQueued(f.ctx); err != nil {
+			t.Fatal(err)
+		}
+		if f.requests() >= 2 {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("the saved standard-speed turn did not reach the local provider")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	f.completed(thread, 2)
+	if _, err := send("immediate", "INHERITED_TIER", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.completed(thread, 3)
+
+	f.mu.Lock()
+	bodies := append([]string(nil), f.bodies...)
+	f.mu.Unlock()
+	if len(bodies) != 3 {
+		t.Fatalf("received %d provider requests, expected 3", len(bodies))
+	}
+	for i, marker := range []string{"FAST_TURN_ON", "FAST_TURN_OFF", "INHERITED_TIER"} {
+		var request struct {
+			Tier string `json:"service_tier"`
+		}
+		if err := json.Unmarshal([]byte(bodies[i]), &request); err != nil || !strings.Contains(bodies[i], marker) {
+			t.Fatal("unexpected fixture request", err)
+		}
+		if i == 1 {
+			if request.Tier != "" && request.Tier != "default" {
+				t.Fatalf("Fast off left the provider at tier %q", request.Tier)
+			}
+		} else if request.Tier != webFastServiceTier {
+			t.Fatalf("%s received tier %q instead of Fast", marker, request.Tier)
+		}
+	}
 }
 
 func TestWebChatOfficialLiveStream(t *testing.T) {

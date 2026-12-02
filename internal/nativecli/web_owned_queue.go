@@ -31,6 +31,7 @@ type webQueuedInput struct {
 	Plan        bool             `json:"plan,omitempty"`
 	Model       string           `json:"model,omitempty"`
 	Effort      string           `json:"effort,omitempty"`
+	ServiceTier string           `json:"serviceTier,omitempty"`
 	ResumeFrom  string           `json:"resumeFrom,omitempty"`
 	ResumedTurn string           `json:"resumedTurn,omitempty"`
 	ResumeGoal  *webGoalRef      `json:"resumeGoal,omitempty"`
@@ -169,7 +170,9 @@ func queueLoginKey(c *webConnection) string {
 
 func (w *WebChat) enqueueWebInput(ctx context.Context, target *webConnection, r Request, p webParams) (any, error) {
 	var gui *guiOwner
-	if !webMemberID.MatchString(p.Principal) && !p.SwitchAccount && !p.Goal && !p.Plan && len(p.SkillIDs) == 0 {
+	// The native GUI queue carries input only. An explicit tier needs a turn
+	// started by this web queue after the native writer releases the thread.
+	if p.ServiceTier == "" && !webMemberID.MatchString(p.Principal) && !p.SwitchAccount && !p.Goal && !p.Plan && len(p.SkillIDs) == 0 {
 		gui = w.guiInputOwner(ctx, p.Thread, target.process.PID)
 	}
 	if gui == nil {
@@ -205,7 +208,7 @@ func (w *WebChat) enqueueWebInput(ctx context.Context, target *webConnection, r 
 	}
 	queued := webQueuedInput{ID: webQueueID + r.Operation, Text: p.Text, Account: account,
 		Identity: queueLoginKey(target), State: "pending", Skills: p.selectedSkills, Goal: p.Goal, Plan: p.Plan,
-		Model: p.Model, Effort: p.Effort, Uploads: p.uploads}
+		Model: p.Model, Effort: p.Effort, ServiceTier: p.ServiceTier, Uploads: p.uploads}
 	if gui != nil {
 		queued.GUIWriter = &gui.Writer
 	}
@@ -567,7 +570,7 @@ func (w *WebChat) startQueuedInput(ctx context.Context, owner *webInputOwner, id
 	if err := w.verifyInputOwner(ctx, owner, id, true); err != nil {
 		return w.noteQueueWait(id, q, index, err)
 	}
-	p := webParams{Thread: id, Text: next.Text, Goal: next.Goal, Plan: next.Plan, Model: next.Model, Effort: next.Effort, Mode: "immediate",
+	p := webParams{Thread: id, Text: next.Text, Goal: next.Goal, Plan: next.Plan, Model: next.Model, Effort: next.Effort, ServiceTier: next.ServiceTier, Mode: "immediate",
 		UploadIDs: webUploadIDs(next.Uploads)}
 	if err := w.prepareUploads(&p); err != nil {
 		return w.noteQueueWait(id, q, index, err)

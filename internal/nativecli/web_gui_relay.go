@@ -191,7 +191,7 @@ func openGUIRelay(ctx context.Context, home, relay string, owner guiOwner) error
 }
 
 func (w *WebChat) relayWebInput(ctx context.Context, c *webConnection, r Request, p webParams) (any, error) {
-	if p.Goal || p.Plan || len(p.SkillIDs) != 0 || p.Model != "" || p.Effort != "" || p.SwitchAccount || (p.Turn != "" && !p.GUIHandoff) {
+	if p.Goal || p.Plan || len(p.SkillIDs) != 0 || p.Model != "" || p.Effort != "" || p.ServiceTier != "" || p.SwitchAccount || (p.Turn != "" && !p.GUIHandoff) {
 		return nil, errors.New("GUI 중계는 데스크톱의 계정과 실행 설정으로 일반 메시지를 전달합니다.")
 	}
 	if p.GUIHandoff {

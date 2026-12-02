@@ -255,6 +255,9 @@ func (w *WebChat) verifyTree(ctx context.Context, c *webConnection, id string) e
 }
 
 func (w *WebChat) send(ctx context.Context, c *webConnection, r Request, p webParams) (any, error) {
+	if p.ServiceTier != "" && p.ServiceTier != "default" && p.ServiceTier != "fast" {
+		return nil, errors.New("Fast 설정은 fast 또는 default여야 합니다.")
+	}
 	if w.c.Runtime.WebGUIRelay != "" && strings.EqualFold(p.Thread, w.c.Runtime.WebGUIRelay) {
 		return nil, errors.New("이 채팅은 GUI 메시지 중계 전용입니다.")
 	}
@@ -332,16 +335,26 @@ func (w *WebChat) send(ctx context.Context, c *webConnection, r Request, p webPa
 
 func (w *WebChat) startWebTurn(ctx context.Context, owner *webInputOwner, selected *webConnection, r Request, p webParams) (map[string]any, error) {
 	args := map[string]any{"threadId": p.Thread, "clientUserMessageId": r.Operation, "input": promptInput(p)}
-	if owner.web != nil && sameWebLogin(owner.web, selected) && (p.Model != "" || p.Effort != "") {
-		if p.Model == "" {
-			return nil, errors.New("effort를 적용할 모델을 선택해 주세요.")
+	if owner.web != nil && sameWebLogin(owner.web, selected) {
+		// Apply speed to this turn only. Default selects standard speed even
+		// when the native thread inherits Fast.
+		switch p.ServiceTier {
+		case "fast":
+			args["serviceTierForTurn"] = webFastServiceTier
+		case "default":
+			args["serviceTierForTurn"] = "default"
 		}
-		if err := selected.validateTurnModel(ctx, p.Model, p.Effort); err != nil {
-			return nil, err
-		}
-		args["model"] = p.Model
-		if p.Effort != "" {
-			args["effort"] = p.Effort
+		if p.Model != "" || p.Effort != "" {
+			if p.Model == "" {
+				return nil, errors.New("effort를 적용할 모델을 선택해 주세요.")
+			}
+			if err := selected.validateTurnModel(ctx, p.Model, p.Effort); err != nil {
+				return nil, err
+			}
+			args["model"] = p.Model
+			if p.Effort != "" {
+				args["effort"] = p.Effort
+			}
 		}
 	}
 	changedMode := owner.web != nil && (p.Plan || owner.web.inPlanMode(p.Thread))

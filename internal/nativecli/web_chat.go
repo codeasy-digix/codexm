@@ -74,6 +74,7 @@ type webParams struct {
 	Mode            string          `json:"mode"`
 	Model           string          `json:"model"`
 	Effort          string          `json:"effort"`
+	ServiceTier     string          `json:"service_tier"`
 	Cwd             string          `json:"cwd"`
 	Project         string          `json:"project_id"`
 	Name            string          `json:"name"`

@@ -17,6 +17,8 @@ export function TurnSettings({ chat, models, loading, modelError, retryModels, s
   const [error, setError] = useState("");
   const { chatModel, selectedModel, efforts, changedModel, inheritedEffort } = resolveTurnSelection(chat, models, selection);
   const inheritedModel = chatModel?.displayName || chatModel?.model || chat.model;
+  const fastAvailable = selectedModel?.fast === true;
+  const fastOn = fastAvailable && selection.fast;
 
   function pickModel(model: string) {
     const option = model ? models.find(entry => entry.model === model) : chatModel;
@@ -24,7 +26,8 @@ export function TurnSettings({ chat, models, loading, modelError, retryModels, s
       setError(loading ? "모델 목록을 불러오는 중입니다." : "이 계정에서 선택할 수 없는 모델입니다.");
       return;
     }
-    onSelectionChange({ model, effort: option?.efforts.includes(selection.effort) ? selection.effort : "" });
+    onSelectionChange({ model, effort: option?.efforts.includes(selection.effort) ? selection.effort : "",
+      fast: option?.fast === true && selection.fast });
     setError("");
   }
 
@@ -69,6 +72,9 @@ export function TurnSettings({ chat, models, loading, modelError, retryModels, s
         {model.displayName || model.model}{bindingHint("model", model.model)}
       </option>)}
     </select>
+    <button type="button" className="fast-toggle" aria-label="Fast 모드" aria-pressed={fastOn}
+      disabled={!fastAvailable} title={fastAvailable ? "다음 CodexM 턴의 Fast 모드" : "이 모델에서 Fast를 사용할 수 없습니다."}
+      onClick={() => onSelectionChange({ ...selection, fast: !selection.fast })}>Fast {fastOn ? "On" : "Off"}</button>
     <select aria-label="Reasoning effort" value={selection.effort} disabled={!efforts.length} onChange={event => pickEffort(event.target.value)}>
       <option value="">{inheritedEffort ? `${effortLabel(inheritedEffort)} (기본값)` : changedModel ? "모델 기본값" : "채팅 설정"}</option>
       {selection.effort && !efforts.includes(selection.effort) && <option value={selection.effort}>{effortLabel(selection.effort)} (선택 불가)</option>}

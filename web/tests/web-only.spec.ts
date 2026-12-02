@@ -10,6 +10,66 @@ const url = process.env.CODEXM_WEB_TEST_URL;
 test.skip(!fixture || !binary || !url || process.env.CODEXM_WEB_TEST_MODE !== "web-only",
   "requires the isolated web-only app and official runtime");
 
+test("Fast toggles the requested speed inside one mobile model row", async ({ browser }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const context = await browser.newContext({ viewport: { width: 320, height: 700 }, isMobile: true, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
+      stdio: "pipe", env: { ...process.env, HOME: config.home },
+    });
+    await page.goto(url!);
+    await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
+    await page.getByRole("button", { name: "연결", exact: true }).click();
+    await page.getByRole("button", { name: "메뉴 열기", exact: true }).click();
+    await page.getByRole("button", { name: "새 채팅", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "채팅 만들기", exact: true }).click();
+    await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
+    const model = page.getByRole("combobox", { name: "모델", exact: true });
+    const effort = page.getByRole("combobox", { name: "Reasoning effort", exact: true });
+    const fast = page.getByRole("button", { name: "Fast 모드", exact: true });
+    await expect(model).toBeEnabled();
+    const available = await page.evaluate(() => new Promise<Array<{ model: string; fast?: boolean }>>((resolve, reject) =>
+      (window as any).Meteor.apply("codexm.call", ["web.models", { account: "default" }, ""], { noRetry: true },
+        (error: Error | null, models: Array<{ model: string; fast?: boolean }>) => error ? reject(error) : resolve(models))));
+    const fastModel = available.find(item => item.fast);
+    expect(fastModel).toBeDefined();
+    await model.selectOption(fastModel!.model);
+    await expect(fast).toBeEnabled();
+    await expect(fast).toHaveAttribute("aria-pressed", "false");
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 700 });
+      const [modelBox, fastBox, effortBox] = await Promise.all([model.boundingBox(), fast.boundingBox(), effort.boundingBox()]);
+      expect(modelBox!.y).toBeCloseTo(fastBox!.y, 0);
+      expect(effortBox!.y).toBeCloseTo(fastBox!.y, 0);
+      expect(effortBox!.x + effortBox!.width).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+    await page.evaluate(() => {
+      const app = window as any;
+      const apply = app.Meteor.apply;
+      const tiers: string[] = app.sentTiers = [];
+      app.Meteor.apply = function (...args: any[]) {
+        if (args[0] === "codexm.call" && args[1][0] === "web.send") tiers.push(args[1][1].service_tier);
+        return apply.apply(this, args);
+      };
+    });
+    const input = page.getByRole("textbox", { name: "메시지", exact: true });
+    await fast.click();
+    await expect(fast).toHaveAttribute("aria-pressed", "true");
+    await input.fill("FAST_BROWSER_REQUEST");
+    await page.getByRole("button", { name: "즉시 실행", exact: true }).click();
+    await expect(page.locator(".user-message").getByText("FAST_BROWSER_REQUEST", { exact: true })).toBeVisible();
+    await fast.click();
+    await expect(fast).toHaveAttribute("aria-pressed", "false");
+    await input.fill("STANDARD_BROWSER_QUEUE");
+    await page.getByRole("button", { name: "큐에 추가", exact: true }).click();
+    await expect.poll(() => page.evaluate(() => (window as any).sentTiers)).toEqual(["fast", "default"]);
+  } finally {
+    await context.close();
+  }
+});
+
 test("a visible chat warms its latest turns and opens them before the first foreground history response", async ({ page }) => {
   test.setTimeout(90_000);
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
