@@ -10,6 +10,59 @@ const url = process.env.CODEXM_WEB_TEST_URL;
 test.skip(!fixture || !binary || !url || process.env.CODEXM_WEB_TEST_MODE !== "web-only",
   "requires the isolated web-only app and official runtime");
 
+test("returning to the site restores the last chat and links and notifications take priority", async ({ context, page }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
+    stdio: "pipe", env: { ...process.env, HOME: config.home },
+  });
+  const home = url! + "/";
+  const first = "/chat/" + config.thread;
+  const other = "/chat/" + config.second;
+  const missing = "/chat/00000000-0000-4000-8000-000000000000";
+  const lastChatKey = "codexm.lastChat.owner";
+  await page.goto(home);
+  await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
+  await page.getByRole("button", { name: "연결", exact: true }).click();
+  await page.getByRole("link", { name: /긴 이력 페이지 테스트/ }).click();
+  await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", config.thread);
+  await page.close();
+
+  const reopened = await context.newPage();
+  const transcript = reopened.locator(".conversation");
+  await reopened.goto(home);
+  await expect(reopened).toHaveURL(url! + first);
+  await expect(transcript).toHaveAttribute("data-thread-id", config.thread);
+
+  await reopened.goto(url! + other);
+  await expect(transcript).toHaveAttribute("data-thread-id", config.second);
+  await reopened.getByRole("link", { name: /긴 이력 페이지 테스트/ }).click();
+  await expect(transcript).toHaveAttribute("data-thread-id", config.thread);
+  const delivered = await reopened.evaluate(path => new Promise<boolean>(resolve => {
+    const { port1, port2 } = new MessageChannel();
+    const finish = (accepted: boolean) => { clearTimeout(timeout); port1.close(); port2.close(); resolve(accepted); };
+    const timeout = window.setTimeout(() => finish(false), 2500);
+    port1.onmessage = event => finish(event.data === true);
+    navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
+      origin: location.origin, data: { type: "codexm:notification", path }, ports: [port2],
+    }));
+  }), other);
+  expect(delivered).toBe(true);
+  await expect(reopened).toHaveURL(url! + other);
+  await expect(transcript).toHaveAttribute("data-thread-id", config.second);
+  await reopened.goto(home);
+  await expect(reopened).toHaveURL(url! + other);
+  await expect(transcript).toHaveAttribute("data-thread-id", config.second);
+
+  await reopened.goto(url! + missing);
+  await expect(reopened.getByText("이 주소의 채팅을 찾을 수 없습니다.")).toBeVisible();
+  expect(await reopened.evaluate(key => localStorage.getItem(key), lastChatKey)).toBe(other);
+  await reopened.evaluate(({ key, path }) => localStorage.setItem(key, path), { key: lastChatKey, path: missing });
+  await reopened.goto(home);
+  await expect(reopened.getByRole("button", { name: /새 채팅 시작/ })).toBeVisible();
+  await expect(reopened).toHaveURL(home);
+  expect(await reopened.evaluate(key => localStorage.getItem(key), lastChatKey)).toBeNull();
+});
+
 test("Fast toggles the requested speed inside one mobile model row", async ({ browser }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   const context = await browser.newContext({ viewport: { width: 320, height: 700 }, isMobile: true, hasTouch: true });
@@ -127,7 +180,7 @@ test("a visible chat warms its latest turns and opens them before the first fore
   await page.evaluate(() => (window as any).releaseHistory());
 });
 
-test("a half-width mobile edge swipe opens the sidebar and stays in the current chat", async ({ browser }) => {
+test("mobile swipes open and close the sidebar without changing the current chat", async ({ browser }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
@@ -170,7 +223,11 @@ test("a half-width mobile edge swipe opens the sidebar and stays in the current 
     await swipe(4, y, 205, 4);
     await expect(menu).toHaveAttribute("aria-expanded", "true");
     await expect(sidebar.getByLabel("채팅 검색")).toBeVisible();
-    await sidebar.getByRole("button", { name: "메뉴 닫기", exact: true }).click();
+    await swipe(4, y, 205, 0);
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    await expect(page).toHaveURL(address);
+    await swipe(245, y, -150, 2);
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
     await swipe(4, y, 175, 0);
     await expect(menu).toHaveAttribute("aria-expanded", "false");
     await swipe(88, y, 210, 0);

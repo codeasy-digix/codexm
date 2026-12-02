@@ -86,6 +86,10 @@ button:hover { background: var(--hover); }
 }
 @media (max-width: 979px) and (any-pointer: coarse) {
   :root:has(.chat-app) { overscroll-behavior-x: none; }
+  .sidebar, .sidebar-backdrop {
+    overscroll-behavior-x: none;
+    touch-action: pan-y pinch-zoom;
+  }
 }
 .sidebar-footer { border-color: var(--line); }
 .sections button[aria-pressed="true"], .sidebar button.selected { background: var(--row-current); color: var(--accent); }

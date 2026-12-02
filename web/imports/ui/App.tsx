@@ -14,6 +14,7 @@ import { TurnSettings } from "./TurnSettings";
 import { readChatShortcuts } from "./chat-shortcuts";
 import { useCatalog, useChatActivity, useChatHistory, useChatModels } from "./chat-hooks";
 import { useHistoryPrefetch } from "./history-prefetch";
+import { forgetLastChat, readLastChat, rememberLastChat } from "./last-chat";
 import { useMobileSidebarSwipe } from "./sidebar-swipe";
 import { SidebarChat } from "./SidebarChat";
 import { WorkspaceSettings } from "./WorkspaceSettings";
@@ -40,6 +41,7 @@ export function App() {
   const [opened,setOpened]=useState<ChatThread|null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
   const [openAttempt, setOpenAttempt] = useState(0);
+  const restoringChat = useRef("");
   const threadId = chatIdFromPath(path);
   const selected = ready && opened?.id === threadId ? opened : null;
   const [query,setQuery]=useState(""),[sidebar,setSidebar]=useState(false);
@@ -92,8 +94,9 @@ export function App() {
     latest?.status === "completed" && activity.prediction?.sourceTurnId === latest.id ? activity.prediction.text : undefined;
   const projectNames = new Map<string, number>();
   for (const p of projects) projectNames.set(p.name, (projectNames.get(p.name) ?? 0) + 1);
+  const workspace = useRef<HTMLDivElement>(null);
   const scroll=useRef<HTMLDivElement>(null),stick=useRef(true),anchor=useRef<{height:number;top:number;thread:string;revision:number}|null>(null);
-  useMobileSidebarSwipe(scroll, ready && !desktop && !sidebar && !dialog && !menu, setSidebar);
+  useMobileSidebarSwipe(workspace, ready && !desktop && !dialog && !menu, sidebar, setSidebar);
   const viewed = useRef(new Map<string, { chat: ChatThread; top: number; bottom: boolean }>());
   const viewport = useRef({ thread: "", restored: false });
   const hasHistory = !!history;
@@ -121,6 +124,18 @@ export function App() {
   [section, query, catalog?.pinned, catalog?.threads]);
   useHistoryPrefetch(chatList, displayChats, threadId, sidebarOpen, ready && access.online, access.principal, chatState.prefetch);
 
+  // App mounts for each authenticated principal. Only its entry route can restore a chat.
+  useLayoutEffect(() => {
+    if (!access.principal || location.pathname !== "/") return;
+    const id = readLastChat(access.principal);
+    if (!id) return;
+    navigate(id, true);
+    restoringChat.current = id;
+  }, [access.principal]);
+  useLayoutEffect(() => {
+    if (selected?.id && access.principal) rememberLastChat(access.principal, selected.id);
+  }, [selected?.id, access.principal]);
+
   useEffect(()=>{
     if (access.status === "anonymous") {
       setOpened(null);setOpenError(null);setDialog(null);setQuery("");setSidebar(false);setTurnSelections({});setAccount("default");
@@ -131,6 +146,7 @@ export function App() {
   },[access.status, ready]);
   useEffect(() => {
     const onPopState = () => {
+      restoringChat.current = "";
       setPath(location.pathname);
       const previous = viewed.current.get(chatIdFromPath(location.pathname));
       setOpened(previous?.chat ?? null);
@@ -146,6 +162,7 @@ export function App() {
           typeof event.data.path !== "string" || !event.ports[0]) return;
       const id = chatIdFromPath(event.data.path);
       if (!id && event.data.path !== "/") return;
+      restoringChat.current = "";
       const next = chatPath(id);
       if (location.pathname !== next) {
         window.history.pushState(null, "", next);
@@ -167,21 +184,29 @@ export function App() {
     if (!access.online || !threadId || selected) return;
     let current = true;
     setOpenError(null);
+    const notFound = () => {
+      if (restoringChat.current === threadId) {
+        forgetLastChat(access.principal, threadId);
+        navigate("", true);
+      } else setOpenError("이 주소의 채팅을 찾을 수 없습니다.");
+    };
     void call<ChatThread | null>("web.thread", { thread_id: threadId }).then(chat => {
-      if (!current) return;
+      if (!current || location.pathname !== path) return;
       if (!chat) {
-        setOpenError("이 주소의 채팅을 찾을 수 없습니다.");
+        notFound();
         return;
       }
+      restoringChat.current = "";
       setOpened(chat);
       setAccount(chat.account || "default");
       if (chat.archived) { setSection("archived"); setProject(""); }
     }).catch((reason: { error?: string }) => {
-      if (current) setOpenError(reason?.error === "chat_not_found"
-        ? "이 주소의 채팅을 찾을 수 없습니다." : "채팅을 불러오지 못했습니다.");
+      if (!current || location.pathname !== path) return;
+      if (reason?.error === "chat_not_found") notFound();
+      else setOpenError("채팅을 불러오지 못했습니다.");
     });
     return () => { current = false; };
-  }, [access.online, threadId, selected, openAttempt]);
+  }, [access.online, access.principal, path, threadId, selected, openAttempt]);
   useEffect(() => { setMenu(false); }, [selected?.id, account]);
   useLayoutEffect(()=>{
     const thread = selected?.id ?? "";
@@ -253,6 +278,7 @@ export function App() {
   }, [ready, dialog, terminalEnabled, terminal, platformModifier, canOpenTerminal, threadId, terminalProject, desktop]);
 
   function navigate(id: string, replace = false) {
+    restoringChat.current = "";
     const next = chatPath(id);
     if (location.pathname !== next) window.history[replace ? "replaceState" : "pushState"](null, "", next);
     setPath(next);
@@ -290,10 +316,12 @@ export function App() {
         setNotice("프로젝트를 옮겼습니다.");void chatState.refresh();
       } else if(dialog.kind==="archive") {
         await mutate("web.archive",{thread_id:dialog.chat.id,archived:!dialog.chat.archived,account:dialog.chat.account || "default"});
+        if (!dialog.chat.archived) forgetLastChat(access.principal, dialog.chat.id);
         if (dialog.chat.id === selected?.id) { navigate("", true); setOpened(null); }
         setNotice(dialog.chat.archived?"보관을 해제했습니다.":"채팅을 보관했습니다.");
       } else if(dialog.kind==="delete") {
         await mutate("web.delete",{thread_id:dialog.chat.id});
+        forgetLastChat(access.principal, dialog.chat.id);
         chatState.forget(dialog.chat.id);
         viewed.current.delete(dialog.chat.id);
         navigate("",true);setOpened(null);setNotice("채팅을 영구 삭제했습니다.");
@@ -335,7 +363,7 @@ export function App() {
     <p role={access.status === "unavailable" ? "alert" : "status"}>{access.message || "로그인 상태를 확인하고 있습니다…"}</p>
     {access.status === "unavailable" && <button type="button" onClick={() => void authenticate()}>다시 확인</button>}
   </main>;
-  return <div className={`chat-app${!sidebarOpen ? " sidebar-collapsed" : ""}`}>
+  return <div ref={workspace} className={`chat-app${!sidebarOpen ? " sidebar-collapsed" : ""}`}>
     {!desktop&&sidebar&&<button className="sidebar-backdrop" aria-label="메뉴 닫기" onClick={()=>setSidebar(false)}/>}
     <aside id="chat-sidebar" className={`sidebar ${sidebarOpen?"is-open":""}`} aria-label="탐색" inert={!sidebarOpen}>
       <div className="brand">
