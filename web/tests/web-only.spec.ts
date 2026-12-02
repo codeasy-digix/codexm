@@ -328,6 +328,21 @@ test("mobile swipes open and close the sidebar without changing the current chat
     await expect(page).toHaveURL(address);
     await swipe(245, y, -150, 2);
     await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await menu.click();
+    const list = sidebar.getByLabel("채팅 목록", { exact: true });
+    expect(await list.evaluate(node => getComputedStyle(node).touchAction)).toContain("pan-y");
+    // Chrome's compositor may mark an entire gesture over the nested scroller
+    // non-cancelable. Exercise that event sequence as well as real CDP input.
+    await list.getByRole("link").first().evaluate(target => {
+      const at = (x: number) => new Touch({ identifier: 1, target, clientX: x, clientY: 320 });
+      for (const [type, x] of [["touchstart", 220], ["touchmove", 160], ["touchend", 80]] as const) {
+        const touch = at(x);
+        target.dispatchEvent(new TouchEvent(type, {
+          bubbles: true, cancelable: false, touches: type === "touchend" ? [] : [touch], changedTouches: [touch],
+        }));
+      }
+    });
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
     await swipe(4, y, 175, 0);
     await expect(menu).toHaveAttribute("aria-expanded", "false");
     await swipe(88, y, 210, 0);

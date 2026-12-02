@@ -86,7 +86,7 @@ button:hover { background: var(--hover); }
 }
 @media (max-width: 979px) and (any-pointer: coarse) {
   :root:has(.chat-app) { overscroll-behavior-x: none; }
-  .sidebar, .sidebar-backdrop {
+  .sidebar, .sidebar .chat-list, .sidebar-backdrop {
     overscroll-behavior-x: none;
     touch-action: pan-y pinch-zoom;
   }

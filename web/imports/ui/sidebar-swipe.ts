@@ -32,10 +32,11 @@ export function useMobileSidebarSwipe(
       const dy = Math.abs(touch.clientY - start.y);
       if (dx < -directionThreshold || (dy >= directionThreshold && dy >= dx)) return reset();
       if (dx < directionThreshold || dx < 1.5 * dy) return;
-      if (event.cancelable) {
-        event.preventDefault();
-        start.claimed = true;
-      } else if (!start.claimed) reset();
+      if (event.cancelable) event.preventDefault();
+      // The drawer and its list reserve horizontal panning in CSS. Chrome can
+      // still deliver non-cancelable touch events over a scrolling list.
+      else if (!open && !start.claimed) return reset();
+      start.claimed = true;
     }
 
     function begin(event: TouchEvent) {
