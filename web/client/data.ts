@@ -217,6 +217,7 @@ export async function login(username: string, password: string) {
 }
 
 export async function logout() {
+  const pathAtSignOut = location.pathname;
   const subscription = await currentSubscription().catch(() => null);
   const response = await authPost("logout", subscription ? { endpoint: subscription.endpoint } : {});
   if (!response.ok) throw new Error("로그아웃하지 못했습니다.");
@@ -227,6 +228,8 @@ export async function logout() {
       if (key?.startsWith(queueDraftKeyPrefix)) sessionStorage.removeItem(key);
     }
   } catch { /* The server already ended this session. */ }
+  // Drop the previous user's route unless a new link arrived during sign-out.
+  if (location.pathname === pathAtSignOut) history.replaceState(null, "", "/");
   resetConnection();
   clearView();
   setAccess("anonymous", "로그아웃했습니다.");

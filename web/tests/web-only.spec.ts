@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createECDH, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -9,6 +9,19 @@ const binary = process.env.CODEXM_CHAT_GUI_BINARY;
 const url = process.env.CODEXM_WEB_TEST_URL;
 test.skip(!fixture || !binary || !url || process.env.CODEXM_WEB_TEST_MODE !== "web-only",
   "requires the isolated web-only app and official runtime");
+
+async function clickNotification(page: Page, path: string) {
+  const delivered = await page.evaluate(path => new Promise<boolean>(resolve => {
+    const { port1, port2 } = new MessageChannel();
+    const finish = (accepted: boolean) => { clearTimeout(timeout); port1.close(); port2.close(); resolve(accepted); };
+    const timeout = window.setTimeout(() => finish(false), 2500);
+    port1.onmessage = event => finish(event.data === true);
+    navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
+      origin: location.origin, data: { type: "codexm:notification", path }, ports: [port2],
+    }));
+  }), path);
+  expect(delivered).toBe(true);
+}
 
 test("returning to the site restores the last chat and links and notifications take priority", async ({ context, page }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
@@ -37,16 +50,7 @@ test("returning to the site restores the last chat and links and notifications t
   await expect(transcript).toHaveAttribute("data-thread-id", config.second);
   await reopened.getByRole("link", { name: /긴 이력 페이지 테스트/ }).click();
   await expect(transcript).toHaveAttribute("data-thread-id", config.thread);
-  const delivered = await reopened.evaluate(path => new Promise<boolean>(resolve => {
-    const { port1, port2 } = new MessageChannel();
-    const finish = (accepted: boolean) => { clearTimeout(timeout); port1.close(); port2.close(); resolve(accepted); };
-    const timeout = window.setTimeout(() => finish(false), 2500);
-    port1.onmessage = event => finish(event.data === true);
-    navigator.serviceWorker.dispatchEvent(new MessageEvent("message", {
-      origin: location.origin, data: { type: "codexm:notification", path }, ports: [port2],
-    }));
-  }), other);
-  expect(delivered).toBe(true);
+  await clickNotification(reopened, other);
   await expect(reopened).toHaveURL(url! + other);
   await expect(transcript).toHaveAttribute("data-thread-id", config.second);
   await reopened.goto(home);
@@ -61,6 +65,70 @@ test("returning to the site restores the last chat and links and notifications t
   await expect(reopened.getByRole("button", { name: /새 채팅 시작/ })).toBeVisible();
   await expect(reopened).toHaveURL(home);
   expect(await reopened.evaluate(key => localStorage.getItem(key), lastChatKey)).toBeNull();
+});
+
+test("mobile notifications reveal the latest reply and retry an unresolved chat", async ({ browser }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    const first = "/chat/" + config.thread;
+    const other = "/chat/" + config.second;
+    execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
+      stdio: "pipe", env: { ...process.env, HOME: config.home },
+    });
+    await page.goto(url! + first);
+    await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
+    await page.getByRole("button", { name: "연결", exact: true }).click();
+    const account = page.getByLabel("이번에 사용할 계정", { exact: true });
+    await account.selectOption("second-browser-login");
+    const messages = page.getByLabel("대화 내용");
+    const gap = () => messages.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop);
+    const readEarlier = async () => {
+      await expect.poll(() => messages.evaluate(node => node.scrollHeight - node.clientHeight)).toBeGreaterThan(500);
+      await messages.evaluate(node => new Promise<void>(resolve => {
+        node.addEventListener("scroll", () => resolve(), { once: true });
+        node.scrollTop = Math.floor((node.scrollHeight - node.clientHeight) / 2);
+      }));
+      await expect.poll(gap).toBeGreaterThan(200);
+    };
+    await readEarlier();
+    await page.getByRole("button", { name: "메뉴 열기", exact: true }).click();
+    const length = await page.evaluate(() => history.length);
+    await clickNotification(page, first);
+    await expect(page.locator(".menu-toggle")).toHaveAttribute("aria-expanded", "false");
+    await expect(account).toHaveValue("second-browser-login");
+    expect(await page.evaluate(() => history.length)).toBe(length);
+    await expect.poll(gap).toBeLessThan(3);
+
+    await readEarlier();
+    await page.evaluate(id => {
+      const meteor = (window as any).Meteor, apply = meteor.apply;
+      meteor.apply = function (name: string, args: any[], options: unknown, callback: (error: Error) => void) {
+        if (name === "codexm.call" && args[0] === "web.thread" && args[1]?.thread_id === id) {
+          meteor.apply = apply;
+          callback(new Error("temporary fixture lookup failure"));
+          return;
+        }
+        return apply.call(this, name, args, options, callback);
+      };
+    }, config.second);
+    await clickNotification(page, other);
+    await expect(page.getByText("채팅을 불러오지 못했습니다.", { exact: true })).toBeVisible();
+    await clickNotification(page, other);
+    await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", config.second);
+    expect(await page.evaluate(() => history.length)).toBe(length + 1);
+    await page.goBack();
+    await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", config.thread);
+    await expect.poll(gap).toBeGreaterThan(200);
+    await page.goForward();
+    await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", config.second);
+    await clickNotification(page, first);
+    await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", config.thread);
+    await expect.poll(gap).toBeLessThan(3);
+  } finally {
+    await context.close();
+  }
 });
 
 test("Fast toggles the requested speed inside one mobile model row", async ({ browser }) => {
@@ -121,6 +189,38 @@ test("Fast toggles the requested speed inside one mobile model row", async ({ br
   } finally {
     await context.close();
   }
+});
+
+test("returning to an existing tab makes its chat the next one restored", async ({ context, page }) => {
+  // Playwright gives every page emulated focus by default. Use Chromium's actual foreground tab.
+  await (await context.newCDPSession(page)).send("Emulation.setFocusEmulationEnabled", { enabled: false });
+  await page.bringToFront();
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
+    stdio: "pipe", env: { ...process.env, HOME: config.home },
+  });
+  const home = url! + "/";
+  const first = url! + "/chat/" + config.thread;
+  await page.goto(first);
+  await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
+  await page.getByRole("button", { name: "연결", exact: true }).click();
+  await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", config.thread);
+
+  const second = await context.newPage();
+  await (await context.newCDPSession(second)).send("Emulation.setFocusEmulationEnabled", { enabled: false });
+  await second.bringToFront();
+  await second.goto(url! + "/chat/" + config.second);
+  await expect(second.locator(".conversation")).toHaveAttribute("data-thread-id", config.second);
+  const remembered = () => page.evaluate(() => localStorage.getItem("codexm.lastChat.owner"));
+  await expect.poll(remembered).toBe("/chat/" + config.second);
+  await page.bringToFront();
+  await expect.poll(remembered).toBe("/chat/" + config.thread);
+  await second.reload();
+  await expect(second.locator(".conversation")).toHaveAttribute("data-thread-id", config.second);
+  expect(await remembered()).toBe("/chat/" + config.thread);
+  await page.goto(home);
+  await expect(page).toHaveURL(first);
+  await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", config.thread);
 });
 
 test("a visible chat warms its latest turns and opens them before the first foreground history response", async ({ page }) => {

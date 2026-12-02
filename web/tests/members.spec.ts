@@ -113,3 +113,38 @@ test("separate logins can use only their own web chats, including cached data an
     await Promise.all([ownerContext.close(), memberContext.close()]);
   }
 });
+
+test("signing out lets the next login restore its own chat and keeps incoming chat links", async ({ page }) => {
+  const data = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const logins = JSON.parse(readFileSync(credentials!, "utf8"));
+  async function signIn(role: "primary" | "member") {
+    await page.getByLabel("아이디", { exact: true }).fill(logins[role].username);
+    await page.getByLabel("비밀번호", { exact: true }).fill(logins[role].password);
+    await page.getByRole("button", { name: "로그인", exact: true }).click();
+    await expect(page.getByLabel("채팅 검색", { exact: true })).toBeVisible();
+  }
+  async function signOut(section: "로그인" | "계정 관리") {
+    await page.getByRole("button", { name: "설정", exact: true }).click();
+    const settings = page.getByRole("dialog");
+    await settings.getByRole("navigation", { name: "설정 메뉴" }).getByRole("button", { name: section }).click();
+    await settings.getByRole("button", { name: "로그아웃" }).click();
+    await expect(page.getByLabel("아이디", { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(url! + "/");
+  }
+  const chat = page.locator(".conversation");
+  await page.goto(url!);
+  await signIn("member");
+  await expect(page.getByRole("button", { name: "새 채팅", exact: true })).toBeEnabled();
+  const memberChat = await create(page, "MEMBER_RESTORE_AFTER_SIGNOUT");
+  await signOut("로그인");
+  await page.goto(url + "/chat/" + data.thread);
+  await signIn("primary");
+  await expect(chat).toHaveAttribute("data-thread-id", data.thread);
+  await signOut("계정 관리");
+  await signIn("member");
+  await expect(chat).toHaveAttribute("data-thread-id", memberChat);
+  await signOut("로그인");
+  await page.goto(url + "/chat/" + data.archived);
+  await signIn("primary");
+  await expect(chat).toHaveAttribute("data-thread-id", data.archived);
+});

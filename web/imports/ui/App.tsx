@@ -133,7 +133,20 @@ export function App() {
     restoringChat.current = id;
   }, [access.principal]);
   useLayoutEffect(() => {
-    if (selected?.id && access.principal) rememberLastChat(access.principal, selected.id);
+    const id = selected?.id;
+    if (!id || !access.principal) return;
+    const rememberVisibleChat = () => {
+      if (document.visibilityState === "visible" && document.hasFocus()) {
+        rememberLastChat(access.principal, id);
+      }
+    };
+    rememberVisibleChat();
+    window.addEventListener("focus", rememberVisibleChat);
+    document.addEventListener("visibilitychange", rememberVisibleChat);
+    return () => {
+      window.removeEventListener("focus", rememberVisibleChat);
+      document.removeEventListener("visibilitychange", rememberVisibleChat);
+    };
   }, [selected?.id, access.principal]);
 
   useEffect(()=>{
@@ -164,10 +177,20 @@ export function App() {
       if (!id && event.data.path !== "/") return;
       restoringChat.current = "";
       const next = chatPath(id);
-      if (location.pathname !== next) {
+      const previous = viewed.current.get(id);
+      if (previous) previous.bottom = true;
+      const sameRoute = id ? chatIdFromPath(location.pathname) === id : location.pathname === "/";
+      if (!sameRoute) {
         window.history.pushState(null, "", next);
         onPopState();
+      } else if (id && openError) {
+        setOpenAttempt(attempt => attempt + 1);
+      } else if (id && viewport.current.thread === id && scroll.current) {
+        anchor.current = null;
+        stick.current = true;
+        scroll.current.scrollTop = scroll.current.scrollHeight;
       }
+      setSidebar(false);
       setDialog(null);
       setMenu(false);
       event.ports[0].postMessage(true);
@@ -179,7 +202,7 @@ export function App() {
       window.removeEventListener("popstate", onPopState);
       worker?.removeEventListener("message", onNotification);
     };
-  }, []);
+  }, [openError]);
   useEffect(() => {
     if (!access.online || !threadId || selected) return;
     let current = true;
