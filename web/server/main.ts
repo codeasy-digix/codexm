@@ -4,6 +4,7 @@ import { WebApp } from "meteor/webapp";
 import { join, isAbsolute } from "node:path";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { LocalAuth, LoginError, webAdmin } from "./auth";
 import { BridgeClient, type BridgeError } from "./bridge";
 import { ChatPush } from "./push";
@@ -15,6 +16,8 @@ import { serveUpload } from "./uploads";
 import { LocalTerminal } from "./local-terminal";
 import { WebChatOwnership, webMemberMethods, webThreadMethods } from "./ownership";
 import { bridgeContract, chatTitle, type ChatThread } from "../imports/contracts/web";
+import { emptyChatSettings, parseChatSettingsPatch, type ChatSettings } from "../imports/contracts/chat-settings";
+import { readChatDefaults, saveChatDefaults } from "./chat-defaults";
 
 const origin = new URL(process.env.ROOT_URL || "http://127.0.0.1:4317").origin;
 const state = process.env.CODEXM_WEB_STATE;
@@ -53,6 +56,7 @@ const pushes = (() => {
   }
 })();
 const connections = new Map<string, Meteor.Connection>();
+const chatDefaultsChanges = new EventEmitter().setMaxListeners(0);
 const methods = new Map<string, { mutation: boolean; model: boolean }>();
 const internalMethods = new Set(["web.completions", "web.historyVersion", "web.historySources", "web.historyPage",
   "web.dispatchQueued", "web.catalogIndex", "web.legacyThreads", "web.artifact", "snapshot"]);
@@ -278,6 +282,17 @@ Meteor.methods({
     this.unblock();
     return catalogCache.refresh().catch(() => {});
   },
+  "codexm.applyChatDefaults"(input: unknown) {
+    const { principal } = identity(this.connection?.id);
+    const patch = parseChatSettingsPatch(input);
+    if (!patch) throw new Meteor.Error("invalid_input", "적용할 채팅 설정을 확인해 주세요.");
+    if (principal !== webAdmin && patch.account !== undefined)
+      throw new Meteor.Error("forbidden", "이 로그인에서는 실행 계정을 변경할 수 없습니다.");
+    let values: ChatSettings;
+    try { values = saveChatDefaults(state!, principal, patch); }
+    catch { throw new Meteor.Error("settings_unavailable", "채팅 설정을 저장하지 못했습니다."); }
+    chatDefaultsChanges.emit(principal, values);
+  },
   async "codexm.cachedHistory"(params: Record<string, unknown>) {
     const { browser, principal } = identity(this.connection?.id);
     if (!params || typeof params !== "object" || Array.isArray(params))
@@ -399,7 +414,20 @@ Meteor.methods({
   },
 });
 Meteor.publish("codexm.state", function () {
-  owner(this.connection.id);
+  const { principal, browser } = identity(this.connection.id);
+  const defaultsChanged = (values: ChatSettings) => {
+    try {
+      const current = identity(this.connection.id);
+      if (current.principal === principal && current.browser === browser)
+        this.changed("codexm_view", "chat-defaults", { values });
+    } catch { /* The browser has signed out. */ }
+  };
+  try {
+    this.added("codexm_view", "chat-defaults", { values: readChatDefaults(state!, principal) });
+  } catch {
+    this.added("codexm_view", "chat-defaults", { values: emptyChatSettings, error: "저장된 채팅 설정을 읽지 못했습니다." });
+  }
+  chatDefaultsChanges.on(principal, defaultsChanged);
   let stopped = false,
     running = false,
     dirty = false,
@@ -419,7 +447,8 @@ Meteor.publish("codexm.state", function () {
       const snapshot = admin ? { accounts: (await bridge.call("snapshot")).accounts } : { accounts: [] };
       owner(this.connection.id);
       if (stopped) return;
-      const doc = { capabilities: caps, snapshot, terminalAvailable: admin && terminal.available, connectionError: "" },
+      const doc = { capabilities: caps, snapshot, webOnly: process.env.CODEXM_WEB_ONLY === "true",
+        terminalAvailable: admin && terminal.available, connectionError: "" },
         serialized = JSON.stringify(doc, (key, value) =>
           key === "observed_at" ? undefined : value,
         );
@@ -460,6 +489,7 @@ Meteor.publish("codexm.state", function () {
     stopped = true;
     clearInterval(timer);
     bridge.off("notification", notify);
+    chatDefaultsChanges.off(principal, defaultsChanged);
   });
 });
 Meteor.startup(async () => {

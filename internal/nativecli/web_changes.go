@@ -293,7 +293,7 @@ func (w *WebChat) send(ctx context.Context, c *webConnection, r Request, p webPa
 		return nil, errors.New("계획 모드는 웹 전용 연결의 새 턴에서 시작할 수 있습니다.")
 	}
 	if p.Model != "" || p.Effort != "" {
-		if p.Mode != "immediate" || p.Turn != "" {
+		if (p.Mode != "immediate" && !(w.webOnly && p.Mode == "queue")) || p.Turn != "" {
 			return nil, errors.New("모델과 effort는 새 턴을 시작할 때 선택할 수 있습니다.")
 		}
 	}

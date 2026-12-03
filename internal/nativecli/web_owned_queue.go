@@ -170,9 +170,10 @@ func queueLoginKey(c *webConnection) string {
 
 func (w *WebChat) enqueueWebInput(ctx context.Context, target *webConnection, r Request, p webParams) (any, error) {
 	var gui *guiOwner
-	// The native GUI queue carries input only. An explicit tier needs a turn
-	// started by this web queue after the native writer releases the thread.
-	if p.ServiceTier == "" && !webMemberID.MatchString(p.Principal) && !p.SwitchAccount && !p.Goal && !p.Plan && len(p.SkillIDs) == 0 {
+	// The native GUI queue carries input only. Web execution settings need a
+	// turn started by this web queue after the native writer releases the thread.
+	if p.Model == "" && p.Effort == "" && p.ServiceTier == "" && !webMemberID.MatchString(p.Principal) &&
+		!p.SwitchAccount && !p.Goal && !p.Plan && len(p.SkillIDs) == 0 {
 		gui = w.guiInputOwner(ctx, p.Thread, target.process.PID)
 	}
 	if gui == nil {

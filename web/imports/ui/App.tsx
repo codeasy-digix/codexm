@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { authenticate, call, exchange, login, reconnect, useAccess, useStateData } from "../../client/data";
-import { chatIdFromPath, chatPath, chatTitle, inheritTurnSelection, mergeLiveTurn, queueModifierForPlatform, type Catalog, type ChatActivity, type ChatCommand, type ChatThread, type TurnSelection } from "../contracts/web";
+import { chatIdFromPath, chatPath, chatTitle, inheritTurnSelection, mergeLiveTurn, queueModifierForPlatform, resolveTurnSelection, type Catalog, type ChatActivity, type ChatCommand, type ChatThread } from "../contracts/web";
+import { emptyChatSettings, type ChatSettings, type ChatSettingsPatch } from "../contracts/chat-settings";
 import { AccountLimits } from "./AccountLimits";
 import { ChatActivityLabel } from "./ChatActivity";
 import { ChatMessages } from "./ChatMessages";
@@ -13,6 +14,7 @@ import { Modal } from "./Modal";
 import { TurnSettings } from "./TurnSettings";
 import { readChatShortcuts } from "./chat-shortcuts";
 import { useCatalog, useChatActivity, useChatHistory, useChatModels } from "./chat-hooks";
+import { useChatSettings } from "./chat-settings";
 import { useHistoryPrefetch } from "./history-prefetch";
 import { forgetLastChat, readLastChat, rememberLastChat } from "./last-chat";
 import { useMobileSidebarSwipe } from "./sidebar-swipe";
@@ -36,7 +38,7 @@ export function App() {
   const [theme, setTheme] = useTheme();
   const [pinPending, setPinPending] = useState<string[]>([]);
   const ready = access.status === "authenticated";
-  const [account,setAccount]=useState("default"),[section,setSection]=useState<Section>("chats"),[project,setProject]=useState("");
+  const [section,setSection]=useState<Section>("chats"),[project,setProject]=useState("");
   const [path, setPath] = useState(() => location.pathname);
   const [opened,setOpened]=useState<ChatThread|null>(null);
   const [openError, setOpenError] = useState<string | null>(null);
@@ -58,21 +60,34 @@ export function App() {
   const terminalEnabled = data.terminalAvailable === true;
   const searchInput = useRef<HTMLInputElement>(null);
   const chatList = useRef<HTMLDivElement>(null);
-  const [turnSelections, setTurnSelections] = useState<Record<string, TurnSelection>>({});
   const [shortcuts, setShortcuts] = useState(readChatShortcuts);
   const [dialog,setDialog]=useState<Dialog|null>(null),[menu,setMenu]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   const [formName,setFormName]=useState(""),[formPath,setFormPath]=useState(""),[formProject,setFormProject]=useState(""),[formBusy,setFormBusy]=useState(false);
   const [formAccount,setFormAccount]=useState("default");
-  const [accountChoice, setAccountChoice] = useState<{ thread: string; name: string }>();
   const catalogState=useCatalog(ready,query,project,section==="archived",threadId,access.online);
   const {catalog}=catalogState;
+  const accounts: Catalog["accounts"] = catalog?.accounts || data.snapshot?.accounts || [];
+  const defaultAccount = catalog?.defaultAccount || accounts.find(candidate => candidate.default)?.name;
+  const defaultLabel = defaultAccount ? `${defaultAccount} (기본)` : "기본 계정";
+  const defaults: ChatSettings = data.chatDefaults ?? emptyChatSettings;
+  const settingsLoaded = data.chatDefaults !== undefined;
+  const { settings, edit } = useChatSettings(access.principal, threadId, defaults);
+  const selection = {
+    model: settings.model ?? inheritTurnSelection.model,
+    effort: settings.effort ?? inheritTurnSelection.effort,
+    fast: settings.fast ?? inheritTurnSelection.fast,
+  };
+  const chatAccount = selected?.account && accounts.some(candidate => candidate.name === selected.account) ? selected.account : "default";
+  const account = access.admin ? settings.account || chatAccount : "default";
+  const accountAvailable = account === "default" || accounts.some(candidate => candidate.name === account);
+  const readAccount = accountAvailable ? account : chatAccount;
   const projects=[...(catalog?.projects||[]),...(catalog?.otherProjects||[])];
   const selectedProject = projects.find(p => p.id === project);
-  const newChatReady = !!catalog && (!project || !!selectedProject);
-  const chatState=useChatHistory(ready, selected, account, access.online, access.principal);
+  const newChatReady = settingsLoaded && !!catalog && (!project || !!selectedProject);
+  const chatState=useChatHistory(ready, selected, readAccount, access.online, access.principal);
   const history=chatState.history?.thread.id===selected?.id?chatState.history:undefined;
   const fileState = useChatFiles(ready, access.online, selected?.id ?? "", history?.turns, dialog?.kind === "files" && dialog.chat.id === selected?.id);
-  const activity = useChatActivity(ready, selected?.id || "", account);
+  const activity = useChatActivity(ready, selected?.id || "", readAccount);
   const pending = activity.pending ?? history?.pending ?? [];
   const blocking = pending.find(request => request.params.isBlocking !== false);
   const externalDelivery = history?.thread.externalOwner ? history.delivery : undefined;
@@ -101,12 +116,10 @@ export function App() {
   const viewport = useRef({ thread: "", restored: false });
   const hasHistory = !!history;
   const first=new Date().getHours()<12?"무엇부터 시작할까요?":"어떤 작업을 이어갈까요?";
-  const accounts: Catalog["accounts"] = catalog?.accounts || data.snapshot?.accounts || [];
-  const defaultAccount = catalog?.defaultAccount || accounts.find((candidate: {name: string; default?: boolean}) => candidate.default)?.name;
-  const defaultLabel = defaultAccount ? `${defaultAccount} (기본)` : "기본 계정";
   const executionAccount = history?.executionAccount;
   const pendingAccountChange = !!executionAccount && executionAccount !== (account === "default" ? defaultAccount || account : account);
-  const switchAccount = accountChoice?.thread === selected?.id && accountChoice?.name === account;
+  const switchAccount = !!selected && !!settings.account && (executionAccount
+    ? pendingAccountChange : account !== chatAccount || !!history?.thread.externalOwner);
   const chat=selected&&history?{
     ...history.thread,
     name: history.thread.name || selected.name,
@@ -114,11 +127,10 @@ export function App() {
     model: history.thread.model || selected.model,
     reasoningEffort: history.thread.reasoningEffort || selected.reasoningEffort,
   }:selected;
-  const composerKey = `${selected?.id}:${account}`;
-  const selection = turnSelections[composerKey] ?? inheritTurnSelection;
   const isArchived=history?.thread.archived??selected?.archived??false;
   const terminalProject = threadId ? selected?.projectId ?? history?.thread.projectId ?? "" : project;
-  const modelState = useChatModels(ready && ((!!selected && !isArchived) || dialog?.kind === "settings"), account, history?.loginGeneration);
+  const modelState = useChatModels(ready && access.online && accountAvailable &&
+    ((!!selected && !isArchived) || dialog?.kind === "settings"), account, history?.loginGeneration);
   const displayChats = useMemo(() => section === "pinned" ? (catalog?.pinned ?? []).filter(c =>
     `${chatTitle(c)} ${c.cwd}`.toLowerCase().includes(query.toLowerCase())) : catalog?.threads ?? [],
   [section, query, catalog?.pinned, catalog?.threads]);
@@ -151,8 +163,7 @@ export function App() {
 
   useEffect(()=>{
     if (access.status === "anonymous") {
-      setOpened(null);setOpenError(null);setDialog(null);setQuery("");setSidebar(false);setTurnSelections({});setAccount("default");
-      setAccountChoice(undefined);
+      setOpened(null);setOpenError(null);setDialog(null);setQuery("");setSidebar(false);
       setTerminals(new Map());
     }
     if (!ready) viewed.current.clear();
@@ -163,8 +174,6 @@ export function App() {
       setPath(location.pathname);
       const previous = viewed.current.get(chatIdFromPath(location.pathname));
       setOpened(previous?.chat ?? null);
-      setAccountChoice(undefined);
-      if (previous) setAccount(previous.chat.account || "default");
       setOpenError(null);
       setSidebar(false);
       setError("");
@@ -221,7 +230,6 @@ export function App() {
       }
       restoringChat.current = "";
       setOpened(chat);
-      setAccount(chat.account || "default");
       if (chat.archived) { setSection("archived"); setProject(""); }
     }).catch((reason: { error?: string }) => {
       if (!current || location.pathname !== path) return;
@@ -309,15 +317,28 @@ export function App() {
   }
   function choose(next:ChatThread) {
     navigate(next.id);
-    setOpened(next);setAccount(next.account&&accounts.some((a:any)=>a.name===next.account)?next.account:"default");
-    setAccountChoice(undefined);
+    setOpened(next);
     setSidebar(false);setError("");setNotice("");
+  }
+  function changeChatSettings(patch: ChatSettingsPatch) {
+    if (!chat || (patch.account === undefined && !patch.model)) {
+      edit(threadId, patch);
+      return;
+    }
+    // Preserve the values currently shown when switching to a different
+    // account or model whose defaults or supported options may differ.
+    const current = resolveTurnSelection(chat, modelState.models, selection);
+    const next = { ...patch };
+    if (!selection.effort && next.effort === undefined && current.effort) next.effort = current.effort;
+    if (patch.account !== undefined && !selection.model && current.selectedModel)
+      next.model = current.selectedModel.model;
+    edit(threadId, next);
   }
   function filter(next:Section,id="") {setSection(next);setProject(id);}
   function openDialog(next:Dialog) {
     setError("");setMenu(false);setFormName("");
     const target=next.kind==="new"?selectedProject:undefined;
-    if (next.kind === "new") setFormAccount(account);
+    if (next.kind === "new") setFormAccount(selected && defaults.account?.value ? defaults.account.value : account);
     setFormPath(target?.roots[0]?.path||catalog?.defaultCwd||"");
     setFormProject("chat"in next?next.chat.projectId||"":target?.id||"");setDialog(next);
   }
@@ -330,6 +351,8 @@ export function App() {
     try {
       if(dialog.kind==="new") {
         const result=await mutate("web.create",{cwd:formPath,project_id:formProject,account:formAccount});
+        if (defaults.account?.value && defaults.account.value !== formAccount)
+          edit(result.thread.id, { account: formAccount });
         choose({ ...result.thread, projectId: formProject || "" });
       } else if(dialog.kind==="project") {
         const result=await mutate("web.projectCreate",{name:formName,cwd:formPath});filter("chats",result.project.id);setNotice("프로젝트를 추가했습니다.");
@@ -440,23 +463,24 @@ export function App() {
         <div className={`chat-header-controls${chat && !isArchived ? " has-turn-settings" : ""}`}>
           {access.admin && <div className="account-header">
             <div className="account-actions-row">
-              {(!threadId || selected) && <AccountLimits key={account} account={account} />}
-              <select className="account-select" aria-label="이번에 사용할 계정" title={account === "default" ? defaultLabel : account} value={account} disabled={!!threadId && !selected} onChange={e => {
-                const name = e.target.value;
-                setAccountChoice(selected ? { thread: selected.id, name } : undefined);
-                setAccount(name);
-              }}><option value="default">{defaultLabel}</option>{accounts.map(a=><option key={a.name} value={a.name}>{a.name}</option>)}</select>
+              {accountAvailable && (!threadId || selected) && <AccountLimits key={account} account={account} />}
+              <select className="account-select" aria-label="이번에 사용할 계정" title={account === "default" ? defaultLabel : account}
+                value={account} disabled={!settingsLoaded || !!threadId && !selected} onChange={e => changeChatSettings({ account: e.target.value })}>
+                <option value="default">{defaultLabel}</option>
+                {!accountAvailable && <option value={account}>{account} (선택 불가)</option>}
+                {accounts.map(a=><option key={a.name} value={a.name}>{a.name}</option>)}
+              </select>
             </div>
           </div>}
           {chat && !isArchived && <TurnSettings
-            key={composerKey}
+            key={chat.id}
             chat={chat}
             models={modelState.models}
             loading={modelState.loading}
             modelError={modelState.error}
             retryModels={modelState.retry}
             selection={selection}
-            onSelectionChange={value => setTurnSelections(current => ({ ...current, [composerKey]: value }))}
+            onSelectionChange={changeChatSettings}
             shortcuts={shortcuts}
             shortcutsEnabled={!dialog && !sidebar && !menu}
             deferred={!!((!pendingAccountChange && (activity.accountTurn?.status === "inProgress" || history?.thread.status.type === "active")) || history?.thread.externalOwner)}
@@ -507,8 +531,10 @@ export function App() {
         key={chat.id}
         admin={access.admin}
         chat={chat}
-        online={access.online}
+        online={access.online && settingsLoaded}
         account={account}
+        accountAvailable={accountAvailable}
+        webOnly={data.webOnly === true || history?.webOnly === true}
         history={history}
         liveTurn={history?.webOnly ? activity.turn : activity.accountTurn}
         observedTurn={liveTurnId}
@@ -519,7 +545,6 @@ export function App() {
         selection={selection}
         onCommand={command => openDialog({ kind: "command", chat, command, account })}
         onSent={id => {
-          setAccountChoice(undefined);
           stick.current = true;
           if (id && id !== chat.id) {
             navigate(id, true);
@@ -547,7 +572,6 @@ export function App() {
         if (dialog.command === "exit") {
           navigate("", true);
           setOpened(null);
-          setAccountChoice(undefined);
         } else void chatState.refresh();
         setDialog(null); setNotice(message);
         void catalogState.refresh();
@@ -562,6 +586,7 @@ export function App() {
       void catalogState.refresh();
     }} /> : dialog?.kind === "settings" ? <WorkspaceSettings admin={access.admin} theme={theme} onTheme={setTheme}
       thread={selected?.id} accounts={accounts} onClose={() => setDialog(null)}
+      chatDefaults={{ values: defaults, available: access.online && settingsLoaded, error: data.chatDefaultsError, defaultLabel }}
       shortcuts={{
         bindings: shortcuts, models: modelState.models, modelsLoading: modelState.loading,
         modelError: modelState.error, retryModels: modelState.retry, onSave: setShortcuts,
@@ -571,7 +596,12 @@ export function App() {
       <form className="dialog-form" onSubmit={e=>void submitDialog(e)}>
         {"chat"in dialog&&<p className="dialog-chat-title">{chatTitle(dialog.chat)}</p>}
         {access.admin&&(dialog.kind==="new"||dialog.kind==="move")&&<label>프로젝트<select aria-label="프로젝트" value={formProject} onChange={e=>{setFormProject(e.target.value);const chosen=projects.find(p=>p.id===e.target.value);if(chosen?.roots[0])setFormPath(chosen.roots[0].path);}}><option value="">프로젝트 없음</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
-        {access.admin&&dialog.kind==="new"&&<label>채팅을 시작할 계정<select value={formAccount} onChange={e=>setFormAccount(e.target.value)}><option value="default">{defaultLabel}</option>{accounts.map(candidate=><option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}</select></label>}
+        {access.admin&&dialog.kind==="new"&&<label>채팅을 시작할 계정<select value={formAccount} onChange={e=>setFormAccount(e.target.value)}>
+          <option value="default">{defaultLabel}</option>
+          {formAccount !== "default" && !accounts.some(candidate => candidate.name === formAccount) &&
+            <option value={formAccount}>{formAccount} (선택 불가)</option>}
+          {accounts.map(candidate=><option key={candidate.name} value={candidate.name}>{candidate.name}</option>)}
+        </select></label>}
         {dialog.kind==="project"&&<label>프로젝트 이름<input value={formName} onChange={e=>setFormName(e.target.value)} placeholder="폴더 이름 사용" maxLength={200}/></label>}
         {access.admin&&(dialog.kind==="new"||dialog.kind==="project") && <FolderPicker value={formPath} onChange={setFormPath} />}
         {dialog.kind==="move"&&<p className="muted">채팅의 프로젝트 소속을 변경합니다. 작업 폴더와 파일을 옮기지는 않습니다.</p>}

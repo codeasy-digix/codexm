@@ -195,11 +195,8 @@ export function resolveTurnSelection(chat: ChatThread, models: ChatModel[], sele
   const chatModel = chat.model ? models.find(model => model.model === chat.model) : models.find(model => model.isDefault);
   const selectedModel = selection.model ? models.find(model => model.model === selection.model) : chatModel;
   const efforts = selectedModel?.efforts ?? [];
-  const changedModel = !!selection.model && selection.model !== chat.model;
-  const inheritedEffort = !changedModel && efforts.includes(chat.reasoningEffort || "")
-    ? chat.reasoningEffort
-    : selectedModel?.defaultEffort;
-  return { chatModel, selectedModel, efforts, changedModel, inheritedEffort };
+  const inheritedEffort = chat.reasoningEffort || chatModel?.defaultEffort || selectedModel?.defaultEffort;
+  return { chatModel, selectedModel, efforts, inheritedEffort, effort: selection.effort || inheritedEffort };
 }
 
 export function effortLabel(effort: string): string {

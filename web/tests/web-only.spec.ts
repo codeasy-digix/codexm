@@ -1,14 +1,38 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createECDH, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { ChatModel } from "../imports/contracts/web";
 
 const fixture = process.env.CODEXM_CHAT_GUI_FIXTURE;
 const binary = process.env.CODEXM_CHAT_GUI_BINARY;
 const url = process.env.CODEXM_WEB_TEST_URL;
 test.skip(!fixture || !binary || !url || process.env.CODEXM_WEB_TEST_MODE !== "web-only",
   "requires the isolated web-only app and official runtime");
+
+let browserCookies: Awaited<ReturnType<BrowserContext["cookies"]>>;
+
+test.beforeAll(async ({ browser }) => {
+  // Reuse a real fixture session for tests unrelated to authentication so
+  // the login rate limiter does not depend on how quickly the suite runs.
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const context = await browser.newContext();
+  try {
+    execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
+      stdio: "pipe", env: { ...process.env, HOME: config.home },
+    });
+    const response = await context.request.post(url! + "/auth/exchange", { headers: { Origin: url! },
+      data: { token: readFileSync(join(config.state, "access"), "utf8").trim() } });
+    expect(response.status()).toBe(200);
+    browserCookies = await context.cookies(url);
+  } finally { await context.close(); }
+});
+
+async function openFixture(page: Page, address = url!) {
+  await page.context().addCookies(browserCookies);
+  await page.goto(address);
+}
 
 async function clickNotification(page: Page, path: string) {
   const delivered = await page.evaluate(path => new Promise<boolean>(resolve => {
@@ -74,12 +98,7 @@ test("mobile notifications reveal the latest reply and retry an unresolved chat"
     const page = await context.newPage();
     const first = "/chat/" + config.thread;
     const other = "/chat/" + config.second;
-    execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
-      stdio: "pipe", env: { ...process.env, HOME: config.home },
-    });
-    await page.goto(url! + first);
-    await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
-    await page.getByRole("button", { name: "연결", exact: true }).click();
+    await openFixture(page, url! + first);
     const account = page.getByLabel("이번에 사용할 계정", { exact: true });
     await account.selectOption("second-browser-login");
     const messages = page.getByLabel("대화 내용");
@@ -132,16 +151,10 @@ test("mobile notifications reveal the latest reply and retry an unresolved chat"
 });
 
 test("Fast toggles the requested speed inside one mobile model row", async ({ browser }) => {
-  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   const context = await browser.newContext({ viewport: { width: 320, height: 700 }, isMobile: true, hasTouch: true });
   try {
     const page = await context.newPage();
-    execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
-      stdio: "pipe", env: { ...process.env, HOME: config.home },
-    });
-    await page.goto(url!);
-    await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
-    await page.getByRole("button", { name: "연결", exact: true }).click();
+    await openFixture(page);
     await page.getByRole("button", { name: "메뉴 열기", exact: true }).click();
     await page.getByRole("button", { name: "새 채팅", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "채팅 만들기", exact: true }).click();
@@ -281,17 +294,11 @@ test("a visible chat warms its latest turns and opens them before the first fore
 });
 
 test("mobile swipes open and close the sidebar without changing the current chat", async ({ browser }) => {
-  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   try {
     const page = await context.newPage();
     const touch = await context.newCDPSession(page);
-    execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
-      stdio: "pipe", env: { ...process.env, HOME: config.home },
-    });
-    await page.goto(url!);
-    await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
-    await page.getByRole("button", { name: "연결", exact: true }).click();
+    await openFixture(page);
     const menu = page.locator(".menu-toggle");
     const sidebar = page.getByRole("complementary", { name: "탐색" });
     const transcript = page.getByLabel("대화 내용");
@@ -510,12 +517,7 @@ test("work details show commands, diffs, and tool results while loading long out
 
 test("the composer keeps uploaded files across reload and submits them to the official runtime", async ({ page }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
-  execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
-    stdio: "pipe", env: { ...process.env, HOME: config.home },
-  });
-  await page.goto(url!);
-  await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
-  await page.getByRole("button", { name: "연결", exact: true }).click();
+  await openFixture(page);
   await page.getByRole("button", { name: "새 채팅", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("이 머신의 작업 폴더").fill(config.home);
@@ -687,12 +689,7 @@ test("an account change only takes effect when a chat input is submitted", async
 
 test("exit from the browser waits for the GUI release receipt", async ({ page }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
-  execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
-    stdio: "pipe", env: { ...process.env, HOME: config.home },
-  });
-  await page.goto(url!);
-  await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
-  await page.getByRole("button", { name: "연결", exact: true }).click();
+  await openFixture(page);
   const link = page.locator(`#chat-sidebar a[href="/chat/${config.second}"]`).first();
   await expect(link).toBeVisible();
   await page.evaluate(thread => {
@@ -734,4 +731,111 @@ test("exit from the browser waits for the GUI release receipt", async ({ page })
   await page.evaluate(() => { (window as any).__exitFixture.status = "accepted"; });
   await expect(page).toHaveURL(new URL("/", url!).href);
   await expect(page.getByText("이 채팅의 실행을 종료했습니다. 이제 보관하거나 다시 열 수 있습니다.")).toBeVisible();
+});
+
+test("account and model changes preserve effort and bulk settings apply to every chat", async ({ browser, page }) => {
+  test.setTimeout(90_000);
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const another = await browser.newContext();
+  async function login(target: Page, thread: string) {
+    execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
+      stdio: "pipe", env: { ...process.env, HOME: config.home },
+    });
+    await target.goto(url! + "/chat/" + thread);
+    await target.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
+    await target.getByRole("button", { name: "연결", exact: true }).click();
+    await expect(target.locator(".conversation")).toHaveAttribute("data-thread-id", thread);
+  }
+  const account = (target: Page) => target.getByRole("combobox", { name: "이번에 사용할 계정", exact: true });
+  const model = (target: Page) => target.getByRole("combobox", { name: "모델", exact: true });
+  const effort = (target: Page) => target.getByRole("combobox", { name: "Reasoning effort", exact: true });
+  const fast = (target: Page) => target.getByRole("button", { name: "Fast 모드", exact: true });
+  async function defaults() {
+    await page.getByRole("button", { name: "설정", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("navigation").getByRole("button", { name: "전체 채팅", exact: true }).click();
+    return dialog;
+  }
+  try {
+    const other = await another.newPage();
+    await login(page, config.thread);
+    await login(other, config.second);
+    const models = await page.evaluate(() => new Promise<ChatModel[]>((resolve, reject) =>
+      (window as any).Meteor.apply("codexm.call", ["web.models", { account: "first-browser-login" }, ""], { noRetry: true },
+        (error: Error | null, list: ChatModel[]) => error ? reject(error) : resolve(list))));
+    const capable = models.find(option => option.fast && ["medium", "high"].every(value => option.efforts.includes(value)));
+    const alternative = models.find(option => option.model !== capable?.model && option.efforts.includes("high"));
+    expect(capable).toBeDefined();
+    expect(alternative).toBeDefined();
+    await model(page).selectOption(capable!.model);
+    await effort(page).selectOption("high");
+    await fast(page).click();
+    await account(page).selectOption("second-browser-login");
+    await expect(effort(page)).toHaveValue("high");
+    await expect(fast(page)).toHaveAttribute("aria-pressed", "true");
+    await model(page).selectOption(alternative!.model);
+    await expect(effort(page)).toHaveValue("high");
+    await expect(fast(page)).toHaveAttribute("aria-pressed", "true");
+    await model(other).selectOption(capable!.model);
+    await effort(other).selectOption("high");
+    await fast(other).click();
+
+    let dialog = await defaults();
+    await dialog.getByRole("combobox", { name: "Fast 모드", exact: true }).selectOption("off");
+    await dialog.getByRole("button", { name: "전체 채팅에 적용", exact: true }).click();
+    await expect(dialog.getByText("선택한 항목을 전체 채팅에 적용했습니다.")).toBeVisible();
+    await dialog.getByRole("button", { name: "닫기" }).click();
+    await expect(fast(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(fast(other)).toHaveAttribute("aria-pressed", "false");
+    await expect(account(page)).toHaveValue("second-browser-login");
+    await expect(model(page)).toHaveValue(alternative!.model);
+    await expect(effort(page)).toHaveValue("high");
+    await expect(effort(other)).toHaveValue("high");
+
+    dialog = await defaults();
+    await dialog.getByRole("combobox", { name: "계정", exact: true }).selectOption("first-browser-login");
+    await dialog.getByRole("combobox", { name: "모델", exact: true }).selectOption(capable!.model);
+    await dialog.getByRole("combobox", { name: "Reasoning effort", exact: true }).selectOption("medium");
+    await dialog.getByRole("combobox", { name: "Fast 모드", exact: true }).selectOption("on");
+    await dialog.getByRole("button", { name: "전체 채팅에 적용", exact: true }).click();
+    await expect(dialog.getByText("선택한 항목을 전체 채팅에 적용했습니다.")).toBeVisible();
+    await dialog.getByRole("button", { name: "닫기" }).click();
+    await other.reload();
+    for (const target of [page, other]) {
+      await expect(account(target)).toHaveValue("first-browser-login");
+      await expect(model(target)).toHaveValue(capable!.model);
+      await expect(effort(target)).toHaveValue("medium");
+      await expect(fast(target)).toHaveAttribute("aria-pressed", "true");
+    }
+    await effort(page).selectOption("high");
+    await page.reload();
+    await expect(effort(page)).toHaveValue("high");
+    await expect(effort(other)).toHaveValue("medium");
+
+    await other.getByRole("button", { name: "새 채팅", exact: true }).click();
+    const newChat = other.getByRole("dialog");
+    await expect(newChat.getByLabel("채팅을 시작할 계정")).toHaveValue("first-browser-login");
+    await newChat.getByRole("button", { name: "채팅 만들기" }).click();
+    await expect(newChat).toHaveCount(0);
+    await expect(other.locator(".conversation")).not.toHaveAttribute("data-thread-id", config.second);
+    await expect(effort(other)).toHaveValue("medium");
+    await expect(effort(other)).toBeEnabled();
+    await other.evaluate(() => {
+      const app = window as any, apply = app.Meteor.apply;
+      app.sentSettings = [];
+      app.Meteor.apply = function (...args: any[]) {
+        if (args[0] === "codexm.call" && args[1][0] === "web.send") app.sentSettings.push(args[1][1]);
+        return apply.apply(this, args);
+      };
+    });
+    const message = other.getByRole("textbox", { name: "메시지", exact: true });
+    for (const [label, text] of [["즉시 실행", "BULK_DEFAULT_IMMEDIATE"], ["큐에 추가", "BULK_DEFAULT_QUEUE"]]) {
+      await message.fill(text);
+      await other.getByRole("button", { name: label, exact: true }).click();
+      await expect(other.locator(".user-message").getByText(text, { exact: true })).toBeVisible();
+    }
+    const sent = await other.evaluate(() => (window as any).sentSettings);
+    expect(sent).toMatchObject(["immediate", "queue"].map(mode =>
+      ({ mode, account: "first-browser-login", model: capable!.model, effort: "medium", service_tier: "fast" })));
+  } finally { await another.close(); }
 });

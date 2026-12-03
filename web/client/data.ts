@@ -26,8 +26,14 @@ const documents = new Map<string, Data>();
   },
   endUpdate() {
     const next = documents.get("state");
-    if (!next && access.status === "authenticated") return;
-    state = next || {};
+    const defaults = documents.get("chat-defaults");
+    if (!next && !defaults && access.status === "authenticated") return;
+    const previous = access.status === "authenticated" ? state : {};
+    state = {
+      ...(next ?? previous),
+      chatDefaults: defaults?.values ?? previous.chatDefaults,
+      chatDefaultsError: defaults?.error ?? "",
+    };
     for (const listener of listeners) listener();
   },
   saveOriginals() {},

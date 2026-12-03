@@ -269,6 +269,12 @@ button:hover { background: var(--hover); }
 .settings-nav button { font-size: 12px; padding: 8px 11px; border-color: transparent; }
 .settings-nav button[aria-pressed="true"] { font-weight: 650; color: var(--accent); background: var(--tint); }
 .settings-panel { padding-top: 18px; }
+.chat-defaults-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.chat-defaults-fields select { width: 100%; }
+.chat-defaults .button-row { margin-top: 0; }
+@media (max-width: 460px) {
+  .chat-defaults-fields { grid-template-columns: minmax(0, 1fr); }
+}
 .settings-session { margin-top: 18px; }
 .settings-session button { color: var(--danger); }
 .folder-field { display: flex; align-items: flex-end; gap: 7px; }

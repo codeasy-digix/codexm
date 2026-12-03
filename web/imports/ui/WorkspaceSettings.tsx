@@ -1,20 +1,22 @@
 import React, { useState } from "react";
 import { logout } from "../../client/data";
 import { Accounts } from "./Accounts";
+import { ChatDefaultsSettings } from "./ChatDefaultsSettings";
 import { Modal } from "./Modal";
 import { NotificationSettings } from "./NotificationSettings";
 import { ShortcutSettings } from "./ShortcutSettings";
 import type { Theme } from "./theme";
 
-const sections = { appearance: "화면", notifications: "알림", shortcuts: "단축키", accounts: "계정 관리" } as const;
+const sections = { appearance: "화면", chats: "전체 채팅", notifications: "알림", shortcuts: "단축키", accounts: "계정 관리" } as const;
 type Section = keyof typeof sections;
 
-export function WorkspaceSettings({ admin, theme, onTheme, thread, accounts, shortcuts, onClose }: {
+export function WorkspaceSettings({ admin, theme, onTheme, thread, accounts, chatDefaults, shortcuts, onClose }: {
   admin: boolean;
   theme: Theme;
   onTheme: (theme: Theme) => void;
   thread?: string;
   accounts: React.ComponentProps<typeof Accounts>["accounts"];
+  chatDefaults: Omit<React.ComponentProps<typeof ChatDefaultsSettings>, "admin" | "accounts">;
   shortcuts: Omit<React.ComponentProps<typeof ShortcutSettings>, "onClose">;
   onClose: () => void;
 }) {
@@ -32,6 +34,7 @@ export function WorkspaceSettings({ admin, theme, onTheme, thread, accounts, sho
       {section === "appearance" && <label>테마<select value={theme} onChange={event => onTheme(event.target.value as Theme)}>
         <option value="system">시스템 설정</option><option value="light">라이트 모드</option><option value="dark">다크 모드</option>
       </select></label>}
+      {section === "chats" && <ChatDefaultsSettings admin={admin} accounts={accounts} {...chatDefaults} />}
       {section === "notifications" && <NotificationSettings thread={thread} />}
       {section === "shortcuts" && <ShortcutSettings {...shortcuts} onSave={bindings => {
         shortcuts.onSave(bindings);

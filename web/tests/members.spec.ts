@@ -10,7 +10,7 @@ test.skip(!url || !fixture || !credentials || process.env.CODEXM_WEB_TEST_MODE !
 
 function call(page: Page, method: string, params: Record<string, unknown> = {}) {
   return page.evaluate(({ method, params }) => new Promise<{ code?: string; reason?: string; result?: any }>(resolve => {
-    const direct = method === "codexm.cachedHistory" || method === "codexm.prefetchHistory";
+    const direct = ["codexm.cachedHistory", "codexm.prefetchHistory", "codexm.applyChatDefaults"].includes(method);
     const request = direct ? [params] : [method, params, crypto.randomUUID()];
     (window as any).Meteor.apply(direct ? method : "codexm.call", request,
       { noRetry: true }, (error: any, result: any) => resolve({ code: error?.error, reason: error?.reason, result }));
@@ -109,6 +109,15 @@ test("separate logins can use only their own web chats, including cached data an
     expect((await call(member, "web.directories")).code).toBe("forbidden");
     expect((await call(member, "accounts.remove", { name: "first-browser-login" })).code).toBe("forbidden");
     expect((await call(member, "web.guiQuitPreview")).code).toBe("forbidden");
+    expect((await call(member, "codexm.applyChatDefaults", { account: "first-browser-login" })).code).toBe("forbidden");
+    expect((await call(owner, "codexm.applyChatDefaults", { fast: false })).code).toBeUndefined();
+    for (const [page, value] of [[owner, "유지 · Off"], [member, "유지 · 채팅별 설정"]] as const) {
+      await page.getByRole("button", { name: "설정", exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("navigation").getByRole("button", { name: "전체 채팅", exact: true }).click();
+      await expect(dialog.getByRole("combobox", { name: "계정", exact: true })).toHaveCount(page === owner ? 1 : 0);
+      await expect(dialog.getByRole("combobox", { name: "Fast 모드", exact: true }).locator("option:checked")).toHaveText(value);
+    }
   } finally {
     await Promise.all([ownerContext.close(), memberContext.close()]);
   }

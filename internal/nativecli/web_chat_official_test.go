@@ -258,6 +258,16 @@ func TestWebChatOfficialFastMode(t *testing.T) {
 	if index < 0 {
 		t.Fatal("the official fixture model catalog advertised no Fast service tier")
 	}
+	queueModel := models[index]
+	for _, option := range models {
+		if option.Model != queueModel.Model && slices.Contains(option.Efforts, "xhigh") {
+			queueModel = option
+			break
+		}
+	}
+	if !slices.Contains(queueModel.Efforts, "xhigh") {
+		t.Fatal("the official fixture has no queue model with Extra High")
+	}
 	created, err := call("web.create", map[string]any{"cwd": f.cmd.Dir})
 	if err != nil {
 		t.Fatal(err)
@@ -267,6 +277,8 @@ func TestWebChatOfficialFastMode(t *testing.T) {
 		input := map[string]any{"thread_id": thread, "mode": mode, "text": text, "service_tier": tier}
 		if mode == "immediate" {
 			input["model"] = models[index].Model
+		} else {
+			input["model"], input["effort"] = queueModel.Model, "xhigh"
 		}
 		return call("web.send", input)
 	}
@@ -285,8 +297,9 @@ func TestWebChatOfficialFastMode(t *testing.T) {
 		t.Fatal("standard-speed input did not queue", err)
 	}
 	pending, err := w.readOwnedQueue(thread)
-	if err != nil || len(pending) != 1 || pending[0].ServiceTier != "default" {
-		t.Fatal("the saved queue did not preserve explicit standard speed", err)
+	if err != nil || len(pending) != 1 || pending[0].ServiceTier != "default" ||
+		pending[0].Model != queueModel.Model || pending[0].Effort != "xhigh" {
+		t.Fatal("the saved queue did not preserve model, effort and explicit standard speed", err)
 	}
 	f.once.Do(func() { close(f.release) })
 	f.completed(thread, 1)
@@ -317,7 +330,11 @@ func TestWebChatOfficialFastMode(t *testing.T) {
 	}
 	for i, marker := range []string{"FAST_TURN_ON", "FAST_TURN_OFF", "INHERITED_TIER"} {
 		var request struct {
-			Tier string `json:"service_tier"`
+			Tier      string `json:"service_tier"`
+			Model     string `json:"model"`
+			Reasoning struct {
+				Effort string `json:"effort"`
+			} `json:"reasoning"`
 		}
 		if err := json.Unmarshal([]byte(bodies[i]), &request); err != nil || !strings.Contains(bodies[i], marker) {
 			t.Fatal("unexpected fixture request", err)
@@ -325,6 +342,9 @@ func TestWebChatOfficialFastMode(t *testing.T) {
 		if i == 1 {
 			if request.Tier != "" && request.Tier != "default" {
 				t.Fatalf("Fast off left the provider at tier %q", request.Tier)
+			}
+			if request.Model != queueModel.Model || request.Reasoning.Effort != "xhigh" {
+				t.Fatalf("queued model/effort were dropped: %s/%s", request.Model, request.Reasoning.Effort)
 			}
 		} else if request.Tier != webFastServiceTier {
 			t.Fatalf("%s received tier %q instead of Fast", marker, request.Tier)

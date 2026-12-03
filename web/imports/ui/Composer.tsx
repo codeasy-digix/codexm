@@ -16,6 +16,8 @@ type Props = {
   chat: ChatThread;
   online: boolean;
   account: string;
+  accountAvailable: boolean;
+  webOnly: boolean;
   pendingAccountChange?: boolean;
   switchAccount: boolean;
   suggestion?: string;
@@ -31,7 +33,7 @@ type Props = {
 type SendMode = "immediate" | "relay" | "queue";
 type Handoff = { mode: "relay" | "immediate"; turn?: string };
 
-export function Composer({ admin, chat, online, account, history, liveTurn, observedTurn, models, selection, onCommand, onSent, pendingAccountChange, switchAccount, suggestion }: Props) {
+export function Composer({ admin, chat, online, account, accountAvailable, webOnly, history, liveTurn, observedTurn, models, selection, onCommand, onSent, pendingAccountChange, switchAccount, suggestion }: Props) {
   const queueModifier = queueModifierForPlatform(navigator.platform);
   const queueShortcut = queueModifier === "Meta" ? "⌘Enter" : "Ctrl+Enter";
   const [draft, setDraft] = useState(() => readPromptDraft(chat.id));
@@ -77,7 +79,7 @@ export function Composer({ admin, chat, online, account, history, liveTurn, obse
     ? liveTurn?.id ?? history?.turns.slice().reverse().find(t => t.status === "inProgress")?.id : undefined;
   const draining = !!history?.loginDraining;
   const queue = history?.queue || [];
-  const { selectedModel, inheritedEffort } = resolveTurnSelection(chat, models, selection);
+  const { selectedModel, effort, efforts } = resolveTurnSelection(chat, models, selection);
   const hasOverride = !!(selection.model || selection.effort);
   const sendDisabled = busy || !online || uncertain || (!draft.text.trim() && !draft.uploads?.length);
   const uploadDisabled = busy || !online || !!draft.pending;
@@ -175,6 +177,10 @@ export function Composer({ admin, chat, online, account, history, liveTurn, obse
         guiOwned ? "GUI 중계를 선택하거나 큐에 추가해 주세요." : "이 채팅을 열어 둔 CLI에 바로 전달할 수 없습니다.");
       return "rejected";
     }
+    if (!accountAvailable) {
+      setError("선택한 계정을 사용할 수 없습니다. 헤더에서 다른 계정을 골라 주세요.");
+      return "rejected";
+    }
     const parameters: Record<string, unknown> = { thread_id: chat.id, account, text: sent.text, mode,
       skills: sent.skills.map(skill => skill.id), goal: sent.goal, plan: !!sent.plan,
       switch_account: mode !== "relay" && switchAccount };
@@ -183,14 +189,26 @@ export function Composer({ admin, chat, online, account, history, liveTurn, obse
       parameters.gui_handoff = true;
       if (transfer.turn) parameters.turn_id = transfer.turn;
     }
-    if (selectedModel?.fast && mode !== "relay" && (!external || switchAccount || transfer) && (mode === "immediate" || history?.webOnly)) {
-      parameters.service_tier = selection.fast ? "fast" : "default";
-    }
-    if (mode === "immediate" && hasOverride && (!external || switchAccount || transfer)) {
-      const model = selection.model || selectedModel?.model;
-      const effort = selection.effort || inheritedEffort;
-      if (model) parameters.model = model;
-      if (effort) parameters.effort = effort;
+    const usesSettings = mode !== "relay" && (!external || switchAccount || transfer) && (mode === "immediate" || webOnly);
+    if (usesSettings) {
+      const issue = (hasOverride || selection.fast) && !selectedModel ? "선택한 계정에서 사용할 수 있는 모델을 골라 주세요." :
+        hasOverride && effort && !efforts.includes(effort) ? "선택한 모델에서 지원하는 effort를 골라 주세요." :
+        selection.fast && !selectedModel?.fast ? "선택한 모델은 Fast를 지원하지 않습니다. 모델을 바꾸거나 Fast를 끄세요." : "";
+      if (issue) {
+        // An existing turn can accept input under its own settings. Bind
+        // this request so it cannot become a new turn with a fallback.
+        if (!turn || mode !== "immediate" || switchAccount || transfer || sent.goal || sent.plan) {
+          setError(issue);
+          return "rejected";
+        }
+        parameters.turn_id = turn;
+      } else {
+        if (selectedModel?.fast) parameters.service_tier = selection.fast ? "fast" : "default";
+        if (hasOverride && selectedModel) {
+          parameters.model = selectedModel.model;
+          if (effort) parameters.effort = effort;
+        }
+      }
     }
     inFlight.current = true;
     setAction(mode);
@@ -220,7 +238,7 @@ export function Composer({ admin, chat, online, account, history, liveTurn, obse
           label ? `${label} 계정의 입력을 큐에 추가했습니다.` : "큐에 추가했습니다.";
         setNotice(result.handoffError ? queuedNotice + " " + result.handoffError :
           result.continuationStarted ? queuedNotice + " 이전 작업을 먼저 이어갑니다." :
-          hasOverride ? queuedNotice + " 이 입력은 채팅의 실행 설정으로 처리됩니다." : queuedNotice);
+          hasOverride && !usesSettings ? queuedNotice + " 이 입력은 채팅의 실행 설정으로 처리됩니다." : queuedNotice);
       } else if (result.mode === "goal") {
         setNotice("채팅 목표를 시작했습니다.");
       } else if (result.goal_activation_unconfirmed) {
