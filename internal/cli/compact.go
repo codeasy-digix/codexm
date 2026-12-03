@@ -38,6 +38,7 @@ codexm account [NAME] [--login|--set-default]  Native account selection (unchang
 codexm accounts [--json]                     Shared account catalog and presentation
 codexm migrate-toolbar [--apply]              Preview/import legacy menu accounts once
 codexm terminal SESSION                     Attach to an existing named CLI terminal
+codexm app [DIRECTORY]                       Create a chat in CodexM Web for a local directory
 codexm web [status|stop|logs]                 Optional compatibility web (separate bundle)
 codexm web user --username NAME              Configure the independent web login
 codexm web --public-origin https://HOST      Use an authenticated HTTPS reverse proxy
@@ -108,7 +109,7 @@ func Main(args []string) error {
 		fmt.Print(compactHelp)
 		return nil
 	}
-	allowed := map[string]bool{"": true, "list": true, "status": true, "resume": true, "open": true, "account": true, "accounts": true, "migrate-toolbar": true, "terminal": true, "web": true, "__web": true, "__web-gui-relay": true, "__native-run": true, "__gui-reopen": true, "__handoff": true, "handoff": true, "handoff-status": true, "usage": true, "bridge": true, "doctor": true}
+	allowed := map[string]bool{"": true, "list": true, "status": true, "resume": true, "open": true, "account": true, "accounts": true, "migrate-toolbar": true, "terminal": true, "app": true, "web": true, "__web": true, "__web-gui-relay": true, "__native-run": true, "__gui-reopen": true, "__handoff": true, "handoff": true, "handoff-status": true, "usage": true, "bridge": true, "doctor": true}
 	if !allowed[command] {
 		return fmt.Errorf("%q is excluded from compact codexm; use list, resume, account or web (existing work is preserved)", command)
 	}
@@ -215,6 +216,31 @@ func Main(args []string) error {
 			return e
 		}
 		return json.NewEncoder(os.Stdout).Encode(r)
+	case "app":
+		f := flag.NewFlagSet("app", flag.ContinueOnError)
+		f.Usage = func() { fmt.Fprintln(f.Output(), "Usage: codexm app [DIRECTORY] (default: current directory)") }
+		if err := f.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return err
+		}
+		if f.NArg() > 1 {
+			return errors.New("usage: codexm app [DIRECTORY]")
+		}
+		dir := "."
+		if f.NArg() == 1 {
+			dir = f.Arg(0)
+		}
+		id, err := nativecli.CreateAppChat(ctx, c, dir)
+		if err != nil {
+			return err
+		}
+		fmt.Println("Created web chat:", id)
+		if address := webhost.ChatURL(c, id); address != "" {
+			fmt.Println(address)
+		}
+		return nil
 	case "web":
 		webctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 		defer stop()

@@ -132,6 +132,7 @@ codexm account ACCOUNT_NAME --remove     # 목록 등록만 해제, 인증·대�
 
 ```sh
 codexm web
+codexm app .                        # 현재 폴더에 새 웹 채팅을 만들고 주소 출력
 codexm web status
 codexm web stop
 codexm web logs

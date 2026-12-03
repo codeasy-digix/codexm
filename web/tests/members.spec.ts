@@ -1,11 +1,13 @@
 import { test, expect, type Page } from "@playwright/test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const url = process.env.CODEXM_WEB_TEST_URL;
 const fixture = process.env.CODEXM_CHAT_GUI_FIXTURE;
+const binary = process.env.CODEXM_CHAT_GUI_BINARY;
 const credentials = process.env.CODEXM_WEB_MEMBER_FIXTURE;
-test.skip(!url || !fixture || !credentials || process.env.CODEXM_WEB_TEST_MODE !== "members",
+test.skip(!url || !fixture || !binary || !credentials || process.env.CODEXM_WEB_TEST_MODE !== "members",
   "requires an isolated multi-user web fixture");
 
 function call(page: Page, method: string, params: Record<string, unknown> = {}) {
@@ -51,6 +53,7 @@ test("separate logins can use only their own web chats, including cached data an
     await expect(chats(owner).getByText("긴 이력 페이지 테스트", { exact: true })).toBeVisible();
     await expect(chats(member).getByText("표시할 채팅이 없습니다.")).toBeVisible();
     await expect(member.getByLabel("프로젝트 필터")).toHaveCount(0);
+
     const archive = await call(owner, "web.catalog", { archived: true });
     expect(archive.result?.threads.some((chat: { id: string }) => chat.id === data.archived)).toBe(true);
     expect((await call(member, "web.catalog", { archived: true })).result?.total).toBe(0);
@@ -159,4 +162,46 @@ test("signing out lets the next login restore its own chat and keeps incoming ch
   await page.goto(url + "/chat/" + data.archived);
   await signIn("primary");
   await expect(chat).toHaveAttribute("data-thread-id", data.archived);
+});
+
+test("a terminal directory creates an empty chat in the open owner's web catalog", async ({ browser }) => {
+  test.setTimeout(55_000);
+  const data = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const logins = JSON.parse(readFileSync(credentials!, "utf8"));
+  const owner = await browser.newPage();
+  const member = await browser.newPage();
+  try {
+    for (const [page, role] of [[owner, "primary"], [member, "member"]] as const) {
+      const login = await page.request.post(url + "/auth/login", { headers: { Origin: url! }, data: logins[role] });
+      expect(login.status()).toBe(200);
+      await page.goto(url!);
+      await expect(page.getByLabel("채팅 목록", { exact: true })).toBeVisible();
+    }
+    const title = "터미널에서 만든 프로젝트";
+    const cwd = join(data.home, title);
+    mkdirSync(cwd);
+    const output = execFileSync(binary!, ["--config", data.config, "app", "."], {
+      cwd, env: { ...process.env, HOME: data.home }, encoding: "utf8", timeout: 35_000,
+    });
+    const address = output.trim().split("\n").at(-1)!;
+    expect(address).toMatch(/\/chat\/[a-f0-9-]+$/);
+    const id = new URL(address).pathname.split("/").at(-1)!;
+    expect(address).toBe(url + "/chat/" + id);
+
+    const entry = owner.getByLabel("채팅 목록", { exact: true }).getByRole("link", { name: title });
+    await expect(entry).toBeVisible({ timeout: 16_000 });
+    expect((await call(member, "web.catalog")).result?.threads.some((chat: { id: string }) => chat.id === id)).toBe(false);
+    expect((await call(member, "web.thread", { thread_id: id })).code).toBe("chat_not_found");
+    expect((await call(owner, "web.history", { thread_id: id })).result?.turns).toEqual([]);
+    await entry.click();
+    await expect(owner).toHaveURL(address);
+    const chat = owner.locator(`.conversation[data-thread-id="${id}"]`);
+    await expect(chat.locator(".chat-heading")).toContainText(realpathSync(cwd));
+    await chat.getByRole("textbox", { name: "메시지", exact: true }).fill("TERMINAL_CHAT_FIRST_MESSAGE");
+    await chat.getByRole("button", { name: "즉시 실행", exact: true }).click();
+    await expect(chat.locator(".user-message").getByText("TERMINAL_CHAT_FIRST_MESSAGE", { exact: true })).toBeVisible();
+    await expect(chat.getByRole("heading", { name: "작업을 확인했습니다" })).toBeVisible();
+  } finally {
+    await Promise.all([owner.close(), member.close()]);
+  }
 });

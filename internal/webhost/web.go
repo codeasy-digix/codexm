@@ -406,6 +406,20 @@ func openBrowser(ctx context.Context, target string) error {
 	}
 	return exec.CommandContext(ctx, opener, target).Run()
 }
+
+func ChatURL(c config.Config, thread string) string {
+	state := filepath.Join(c.StateDir(), "web")
+	data, err := os.ReadFile(filepath.Join(state, "launch.json"))
+	var spec Spec
+	if err != nil || json.Unmarshal(data, &spec) != nil || spec.State != state {
+		return ""
+	}
+	if _, err := listenAddress(spec); err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(spec.Origin, "/") + "/chat/" + thread
+}
+
 func Run(ctx context.Context, c config.Config, path string) error {
 	b, err := os.ReadFile(path)
 	if err != nil {

@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Meteor } from "meteor/meteor";
 import { WebApp } from "meteor/webapp";
 import { join, isAbsolute } from "node:path";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, watch, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { LocalAuth, LoginError, webAdmin } from "./auth";
@@ -502,8 +502,15 @@ Meteor.startup(async () => {
   try {
     await bootstrap();
     await ownership.ready();
+    // A local CLI can finish creating a named chat while the web stays open.
+    // The CLI signals only after the native index and ownership are ready.
+    const catalogWatch = watch(join(state!, "ownership-v1"), { persistent: false }, (event, file) => {
+      if (event === "rename" && file === "app-chat-created")
+        void catalogCache.refresh(true).catch(() => {});
+    });
+    catalogWatch.on("error", () => catalogWatch.close());
   } catch {
-    /* State publication reports reconnects. */
+    /* State publication and periodic catalog refresh continue. */
   }
   if (pushes) setInterval(() => {
     void pushes.poll().catch(() => { /* Poll again after a temporary read failure. */ });
