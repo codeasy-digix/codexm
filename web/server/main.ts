@@ -60,7 +60,7 @@ const chatDefaultsChanges = new EventEmitter().setMaxListeners(0);
 const methods = new Map<string, { mutation: boolean; model: boolean }>();
 const internalMethods = new Set(["web.completions", "web.historyVersion", "web.historySources", "web.historyPage",
   "web.dispatchQueued", "web.catalogIndex", "web.legacyThreads", "web.artifact", "snapshot"]);
-const globalWebMethods = new Set(["web.catalog", "web.create", "web.models", "web.usage", "web.projectCreate",
+const globalWebMethods = new Set(["web.catalog", "web.create", "web.models", "web.usage", "web.usageReset", "web.projectCreate",
   "web.directories", "web.guiQuitPreview", "web.guiQuit"]);
 const catalogMutations = new Set(["web.pin", "web.move", "web.archive", "web.delete", "web.projectCreate", "web.rename", "web.fork",
   "accounts.remove", "accounts.setDefault"]);

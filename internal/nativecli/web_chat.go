@@ -24,7 +24,7 @@ import (
 var WebMethods = []Method{
 	{"web.catalog", false, false}, {"web.history", false, false}, {"web.items", false, false}, {"web.item", false, false},
 	{"web.models", false, false}, {"web.activity", false, false},
-	{"web.thread", false, false}, {"web.usage", false, false},
+	{"web.thread", false, false}, {"web.usage", false, false}, {"web.usageReset", true, false},
 	{"web.create", true, false}, {"web.send", true, true}, {"web.interrupt", true, false}, {"web.exit", true, false},
 	{"web.queueUpdate", true, false}, {"web.queueCancel", true, false},
 	{"web.queueResume", true, true},
@@ -64,6 +64,9 @@ func webBridgeMethods() []Method {
 type webParams struct {
 	Thread          string          `json:"thread_id"`
 	Account         string          `json:"account"`
+	UsageRevision   string          `json:"usage_revision"`
+	ResetCredit     string          `json:"credit_id"`
+	RefreshUsage    bool            `json:"refresh_usage"`
 	Cursor          string          `json:"cursor"`
 	Turn            string          `json:"turn_id"`
 	Item            string          `json:"item_id"`
@@ -230,11 +233,14 @@ func (w *WebChat) verifyLogin(ctx context.Context, c *webConnection) error {
 }
 
 func (c *webConnection) verifyExecutionLogin(ctx context.Context) error {
-	identity := c.login
-	if identity.Key == "" {
+	if c.login.Key == "" {
 		return nil
 	} // API-key/custom providers have no ChatGPT claims.
-	key, email, err := liveWebLogin(ctx, c.client)
+	return verifyLiveWebLogin(ctx, c.client, c.login)
+}
+
+func verifyLiveWebLogin(ctx context.Context, client *cr.Client, identity accounts.LoginIdentity) error {
+	key, email, err := liveWebLogin(ctx, client)
 	if err != nil {
 		return err
 	}
@@ -332,7 +338,9 @@ func (w *WebChat) dispatch(ctx context.Context, r Request, p webParams) (any, er
 	case "web.thread":
 		return w.thread(ctx, p.Thread)
 	case "web.usage":
-		return w.usage(p.Account)
+		return w.usage(p.Account, p.RefreshUsage)
+	case "web.usageReset":
+		return w.resetUsage(ctx, r, p)
 	case "web.artifacts", "web.artifactRegister", "web.artifact":
 		return w.artifacts(ctx, r.Method, p)
 	case "web.guiQuitPreview":

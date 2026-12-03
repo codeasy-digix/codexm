@@ -12,6 +12,7 @@ export const bridgeContract = {
     { name: "web.activity", mutation: false, model: false },
     { name: "web.thread", mutation: false, model: false },
     { name: "web.usage", mutation: false, model: false },
+    { name: "web.usageReset", mutation: true, model: false },
     { name: "web.create", mutation: true, model: false },
     { name: "web.send", mutation: true, model: true },
     { name: "web.interrupt", mutation: true, model: false },
@@ -129,7 +130,19 @@ export type ThreadGoal = {
   timeUsedSeconds: number;
   createdAt?: number;
 };
-export type AccountLimits = { fiveHour: number | null; week: number | null; loading: boolean };
+export type ResetCredit = {
+  id: string; resetType: string; status: string; expiresAt?: number; title?: string; description?: string;
+};
+export type ResetCreditOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
+export type AccountLimits = {
+  fiveHour: number | null;
+  week: number | null;
+  fiveHourResetsAt?: number;
+  weekResetsAt?: number;
+  resetCredits?: { availableCount: number; credits: ResetCredit[] | null };
+  revision?: string;
+  loading: boolean;
+};
 
 export function chatIdFromPath(path: string): string {
   const match = /^\/chat\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i.exec(path);
@@ -165,7 +178,7 @@ export function mergeLiveTurn(turns: ChatTurn[], live?: LiveTurn): ChatTurn[] {
   if (!live || !current?.length) return turns;
   const index = turns.findIndex(turn => turn.id === live.id);
   const saved = turns[index];
-  const finished = saved?.status === "completed" || saved?.status === "failed";
+  const finished = saved?.status === "completed" || saved?.status === "failed" || saved?.status === "interrupted";
   const items = new Map((saved?.items ?? []).map(item => [item.id, item]));
   for (const item of current) {
     if (finished && (item.phase !== "commentary" || items.has(item.id))) continue;

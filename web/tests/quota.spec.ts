@@ -21,8 +21,8 @@ test("a real Codex 429 leaves a writer; using another account keeps the same cha
   await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
   await page.getByRole("button", { name: "연결", exact: true }).click();
   await expect(page.getByRole("heading", { name: "한도 0% 재현", exact: true })).toBeVisible();
-  const limits = page.getByRole("group", { name: "선택 계정의 남은 한도" });
-  const bar = limits.getByRole("meter", { name: config.window === "5h" ? "5시간 남은 한도" : "주간 남은 한도" });
+  const limits = page.getByRole("button", { name: "사용량 및 리셋 쿠폰" });
+  const bar = limits.locator(config.window === "5h" ? 'meter[aria-label="5시간 남은 한도"]' : 'meter[aria-label="주간 남은 한도"]');
   await expect(bar).toHaveAttribute("aria-valuetext", "0% 남음");
   await expect(page.locator(".turn")).toHaveCount(1);
   await expect(page.getByText("WEB_FIXTURE_QUOTA_429", { exact: true })).toBeVisible();

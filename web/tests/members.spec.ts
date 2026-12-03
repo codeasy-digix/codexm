@@ -109,6 +109,7 @@ test("separate logins can use only their own web chats, including cached data an
     expect((await call(member, "web.directories")).code).toBe("forbidden");
     expect((await call(member, "accounts.remove", { name: "first-browser-login" })).code).toBe("forbidden");
     expect((await call(member, "web.guiQuitPreview")).code).toBe("forbidden");
+    expect((await call(member, "web.usageReset", { credit_id: "fixture-credit" })).code).toBe("forbidden");
     expect((await call(member, "codexm.applyChatDefaults", { account: "first-browser-login" })).code).toBe("forbidden");
     expect((await call(owner, "codexm.applyChatDefaults", { fast: false })).code).toBeUndefined();
     for (const [page, value] of [[owner, "유지 · Off"], [member, "유지 · 채팅별 설정"]] as const) {

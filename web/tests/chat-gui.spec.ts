@@ -536,7 +536,7 @@ test("chat URLs restore the same chat after session check and browser navigation
   await first.click();
   await expect(page).toHaveURL(url + firstPath);
   await expect(first).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("group", { name: "선택 계정의 남은 한도" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "사용량 및 리셋 쿠폰" })).toBeVisible();
 
   let releaseTicket = () => {};
   const gate = new Promise<void>(resolve => { releaseTicket = resolve; });
@@ -800,7 +800,7 @@ for(const viewport of [{width:375,height:667},{width:390,height:844}])test(`mobi
   await expect(modelSelect).toBeVisible();
   await expect(header.getByRole("combobox",{name:"Reasoning effort",exact:true})).toBeVisible();
   await expect(header.locator(".chat-header-controls label")).toHaveCount(0);
-  const quota = header.getByRole("group", { name: "선택 계정의 남은 한도" });
+  const quota = header.getByRole("button", { name: "사용량 및 리셋 쿠폰" });
   const [limits, account, model] = await Promise.all([quota.boundingBox(), header.getByLabel("이번에 사용할 계정").boundingBox(), modelSelect.boundingBox()]);
   expect(limits).toBeTruthy(); expect(account).toBeTruthy(); expect(model).toBeTruthy();
   expect(limits!.x + limits!.width).toBeLessThan(account!.x);

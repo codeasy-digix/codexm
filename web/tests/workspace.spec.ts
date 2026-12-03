@@ -58,7 +58,7 @@ test("native workspace catalog, selection, drafts and goals survive browser navi
   await expect(page.locator(".user-message p").last()).toHaveCSS("background-color", "rgb(242, 247, 244)");
   await expect(page.locator(".user-message p").last()).toHaveCSS("border-top-width", "1px");
   const header = page.locator(".chat-header");
-  const quota = header.getByRole("group", { name: "선택 계정의 남은 한도" });
+  const quota = header.getByRole("button", { name: "사용량 및 리셋 쿠폰" });
   await expect(header.locator(".chat-header-controls select")).toHaveCount(3);
   await expect(header.locator(".chat-header-controls label")).toHaveCount(0);
   const [account, limits, model] = await Promise.all([header.getByLabel("이번에 사용할 계정").boundingBox(),

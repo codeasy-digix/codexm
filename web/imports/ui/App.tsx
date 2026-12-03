@@ -297,6 +297,7 @@ export function App() {
   useEffect(() => {
     if (!ready || dialog) return;
     const key = (event: KeyboardEvent) => {
+      if (event.target instanceof Element && event.target.closest("dialog")) return;
       const toggleTerm = terminalEnabled && event.code === "KeyJ";
       if ((!toggleTerm && event.code !== "KeyB") || event.altKey || event.shiftKey || event.isComposing || event.keyCode === 229 ||
           !(platformModifier === "Meta" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
@@ -463,7 +464,9 @@ export function App() {
         <div className={`chat-header-controls${chat && !isArchived ? " has-turn-settings" : ""}`}>
           {access.admin && <div className="account-header">
             <div className="account-actions-row">
-              {accountAvailable && (!threadId || selected) && <AccountLimits key={account} account={account} />}
+              {accountAvailable && (!threadId || selected) && <AccountLimits
+                key={account + ":" + (account === "default" ? defaultLabel : "")}
+                account={account} label={account === "default" ? defaultLabel : account} online={access.online} />}
               <select className="account-select" aria-label="이번에 사용할 계정" title={account === "default" ? defaultLabel : account}
                 value={account} disabled={!settingsLoaded || !!threadId && !selected} onChange={e => changeChatSettings({ account: e.target.value })}>
                 <option value="default">{defaultLabel}</option>

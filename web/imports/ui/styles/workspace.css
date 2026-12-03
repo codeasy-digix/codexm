@@ -187,9 +187,30 @@ button:hover { background: var(--hover); }
   align-content: center;
   gap: 2px;
   margin: 0;
+  padding: 0 4px;
+  border-radius: 7px;
+  border-color: transparent;
+  background: transparent;
+  text-align: start;
 }
 .account-limit { grid-template-columns: 2.3em minmax(0, 1fr) 2.8em; line-height: 1.2; }
 .account-limit :is(meter, .limit-track) { height: 5px; }
+.usage-account { display: flex; align-items: center; justify-content: space-between; gap: 10px; overflow-wrap: anywhere; }
+.usage-schedule, .reset-credit-list { margin: 10px 0 16px; padding: 0; }
+.usage-schedule > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.usage-schedule dd { margin: 0; color: var(--muted); }
+.usage-dialog h3 { font-size: 14px; margin-bottom: 8px; }
+.usage-dialog h3 small { margin-inline-start: 8px; color: var(--muted); font-weight: 500; }
+.usage-dialog p { font-size: 13px; }
+.reset-credit-list { list-style: none; }
+.reset-credit-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.reset-credit-list strong { font-size: 13px; }
+.reset-credit-list small { display: block; color: var(--muted); }
+.reset-credit-list li p, .reset-credit-confirm p, .usage-dialog > p:last-child { margin-bottom: 0; }
+.reset-credit-list button { flex: none; font-size: 12px; }
+.reset-credit-confirm { padding: 12px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--surface); }
+.reset-credit-confirm .button-row { margin-top: 10px; }
+.usage-result { color: var(--accent); margin-top: 12px; }
 .fast-toggle {
   height: var(--header-control-height);
   width: 54px;
@@ -341,7 +362,7 @@ button:hover { background: var(--hover); }
 .goal-details p { font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .goal-details small { color: var(--muted); }
 .queue-preview { margin-bottom: 6px; padding: 0; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
-.queue-paused { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;
+.queue-paused { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;
   padding: 5px 9px; border: 1px solid var(--field-line); border-radius: 8px; background: var(--panel); font-size: 12px; }
 .queue-paused button { padding: 4px 8px; font-size: inherit; }
 .queue-preview summary { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 6px 10px; list-style: none; }

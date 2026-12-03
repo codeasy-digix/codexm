@@ -385,9 +385,17 @@ func TestWebChatOfficialUnixWriterDelivery(t *testing.T) {
 
 func setupWebFixtureLogins(t *testing.T, f *guiControlFixture, names ...string) {
 	t.Helper()
+	setupWebFixtureLoginsWithBackend(t, f, nil, names...)
+}
+
+func setupWebFixtureLoginsWithBackend(t *testing.T, f *guiControlFixture, backend func(http.ResponseWriter, *http.Request) bool, names ...string) {
+	t.Helper()
 	const workspace = "fixture-workspace"
 	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if backend != nil && backend(w, r) {
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/api/codex/usage") && f.quotaWindow != "" {
 			user := fixtureLoginName(r.Header.Get("Authorization"))
 			fiveHour, week := 20, 30

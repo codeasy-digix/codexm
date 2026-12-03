@@ -266,6 +266,56 @@ func TestWebStopPausesGoalAndPreservesNativeQueue(t *testing.T) {
 	assertFixtureModelLogin(t, f, waiting, "alpha")
 }
 
+func TestWebResumeStoppedTurnLeavesFollowingInputPaused(t *testing.T) {
+	f := webOnlyFixture(t)
+	w := NewWebChat(f.ctx, f.c)
+	defer w.Close()
+	call := webTestCall(t, w, f.ctx)
+	created, err := call("web.create", map[string]any{"account": "alpha", "cwd": f.cmd.Dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created["thread"].(map[string]any)["id"].(string)
+	const running, queued = "GUI_FIXTURE_ACTIVE_STOP_RESUME", "WAIT_AFTER_EXPLICIT_RESUME"
+	start, err := call("web.send", map[string]any{"thread_id": id, "account": "alpha", "mode": "immediate", "text": running})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := start["turn_id"].(string)
+	assertFixtureModelLogin(t, f, running, "alpha")
+	if _, err := call("web.send", map[string]any{"thread_id": id, "account": "alpha", "mode": "queue", "text": queued}); err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := call("web.interrupt", map[string]any{"thread_id": id, "account": "alpha", "turn_id": turn})
+	if err != nil || stopped["interrupted"] != true {
+		t.Fatal("the selected turn did not stop", stopped, err)
+	}
+	waitWebNativeTurn(t, f, w.connections["alpha"], id, turn, "interrupted")
+	params := map[string]any{"thread_id": id, "account": "alpha", "mode": "stopped", "turn_id": turn, "queue_pause": "stale"}
+	if _, err := call("web.queueResume", params); err == nil {
+		t.Fatal("a stale pause was allowed to resume a turn")
+	}
+	f.once.Do(func() { close(f.release) })
+	params["queue_pause"] = stopped["queue_pause"]
+	resumed, err := call("web.queueResume", params)
+	if err != nil || resumed["thread_id"] != id || resumed["turn_id"] == turn {
+		t.Fatal("the same chat did not start a continuation", resumed, err)
+	}
+	assertFixtureModelLogin(t, f, ContinuePrompt, "alpha")
+	if _, err := call("web.queueResume", params); err == nil {
+		t.Fatal("the same stopped turn was resumed twice")
+	}
+	if err := w.advanceOwnedQueue(f.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	items, err := w.readOwnedQueue(id)
+	pause, pauseErr := w.readQueuePause(id)
+	if err != nil || pauseErr != nil || pause != stopped["queue_pause"] ||
+		len(items) != 1 || items[0].Text != queued || items[0].State != "pending" || f.requests() != 2 {
+		t.Fatal("continuing the stopped turn also changed the paused queue", items, err, pauseErr)
+	}
+}
+
 func TestWebQueueWaitsForTransferredNativeGoal(t *testing.T) {
 	f := webOnlyFixture(t)
 	w := NewWebChat(f.ctx, f.c)

@@ -661,10 +661,14 @@ test("an account change only takes effect when a chat input is submitted", async
   await page.goto(draftAddress);
   await expect(paused).toBeVisible();
   await expect(account).toHaveValue("first-browser-login");
+  await page.getByRole("button", { name: "중단한 작업 이어가기", exact: true }).click();
+  await expect(page.locator(".user-message").getByText(/^이 채팅에서 진행하던 미완료 작업을 계속 진행하세요/)).toHaveCount(2);
+  await expect(paused).toBeVisible();
+  expect(pendingCount()).toBe(2);
   await page.getByRole("button", { name: "대기열 재개", exact: true }).click();
   await expect(paused).toHaveCount(0);
   await expect.poll(pendingCount).toBe(0);
-  await expect(page.locator(".user-message").getByText(/^이 채팅에서 진행하던 미완료 작업을 계속 진행하세요/)).toHaveCount(1);
+  await expect(page.locator(".user-message").getByText(/^이 채팅에서 진행하던 미완료 작업을 계속 진행하세요/)).toHaveCount(2);
   await expect(page.locator(".user-message p").filter({ hasText: /편집 후 대기한 입력|일시 중지 중에 등록한 입력/ }))
     .toHaveText(["편집 후 대기한 입력", later]);
   await expect(page.getByRole("status", { name: "현재 작업 상태" })).toHaveText("작업 완료");
@@ -838,4 +842,66 @@ test("account and model changes preserve effort and bulk settings apply to every
     expect(sent).toMatchObject(["immediate", "queue"].map(mode =>
       ({ mode, account: "first-browser-login", model: capable!.model, effort: "medium", service_tier: "fast" })));
   } finally { await another.close(); }
+});
+
+test("usage bars open a mobile schedule and redeem only the confirmed coupon", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 320, height: 700 }, isMobile: true, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      const when = Math.floor(Date.now() / 1000);
+      const app = window as any;
+      const wait = setInterval(() => {
+        if (!app.Meteor?.apply) return;
+        clearInterval(wait);
+        const original = app.Meteor.apply;
+        const requests: unknown[] = app.resetRequests = [];
+        app.Meteor.apply = function (name: string, args: any[], options: unknown, callback: (err: unknown, result: unknown) => void) {
+          if (name === "codexm.call" && args[0] === "web.usage") {
+            const available = requests.length === 0;
+            const credit = { id: "fixture-credit", resetType: "codexRateLimits", status: "available", expiresAt: when + 9000, title: "테스트 리셋" };
+            queueMicrotask(() => callback(null, {
+              fiveHour: available ? 21 : 100, week: 67,
+              fiveHourResetsAt: when + 3600, weekResetsAt: when + 604800, revision: "fixture-revision",
+              loading: false, resetCredits: { availableCount: available ? 1 : 0, credits: available ? [credit] : [] },
+            }));
+            return;
+          }
+          if (name === "codexm.call" && args[0] === "web.usageReset") {
+            requests.push({ params: args[1], operation: args[2] });
+            queueMicrotask(() => callback(null, { outcome: "reset" }));
+            return;
+          }
+          return original.call(this, name, args, options, callback);
+        };
+      }, 5);
+    });
+    await openFixture(page);
+    await page.getByRole("combobox", { name: "이번에 사용할 계정", exact: true }).selectOption("first-browser-login");
+    const chart = page.getByRole("button", { name: "사용량 및 리셋 쿠폰", exact: true });
+    await expect(chart).toContainText("21%");
+    await chart.tap();
+    const dialog = page.getByRole("dialog", { name: "사용량 및 리셋 쿠폰" });
+    await expect(dialog.getByLabel("다음 초기화 일정").locator("time")).toHaveCount(2);
+    const credit = dialog.getByRole("listitem").filter({ hasText: "테스트 리셋" });
+    await expect(credit.locator("time")).toBeVisible();
+    await expect(dialog.getByText("1장 사용 가능", { exact: true })).toBeVisible();
+    const use = credit.getByRole("button", { name: "사용", exact: true });
+    await use.tap();
+    await expect(dialog.getByRole("button", { name: "취소", exact: true })).toBeFocused();
+    expect(await page.evaluate(() => (window as any).resetRequests)).toEqual([]);
+    await dialog.getByRole("button", { name: "취소", exact: true }).tap();
+    await use.tap();
+    await dialog.getByRole("button", { name: "쿠폰 사용 확인", exact: true }).tap();
+    await expect(dialog.getByRole("status").filter({ hasText: "리셋 쿠폰을 사용했습니다." })).toBeVisible();
+    await expect(dialog.getByText("5시간 · 100% 남음")).toBeVisible();
+    await expect(dialog.getByText("사용 가능한 리셋 쿠폰이 없습니다.")).toBeVisible();
+    expect(await page.evaluate(() => (window as any).resetRequests)).toEqual([{
+      params: { account: "first-browser-login", usage_revision: "fixture-revision", credit_id: "fixture-credit" },
+      operation: expect.stringMatching(/^[0-9a-f-]{36}$/),
+    }]);
+    const box = (await dialog.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(320);
+  } finally { await context.close(); }
 });

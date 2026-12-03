@@ -40,7 +40,7 @@ export function TurnSettings({ chat, models, loading, modelError, retryModels, s
   useEffect(() => {
     if (!shortcutsEnabled) return;
     const keydown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || event.target instanceof Element && event.target.closest("dialog")) return;
       const shortcut = shortcutFromEvent(event);
       const action = shortcut ? shortcuts[shortcut] : undefined;
       if (!action) return;

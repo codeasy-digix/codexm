@@ -79,6 +79,9 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
     ? liveTurn?.id ?? history?.turns.slice().reverse().find(t => t.status === "inProgress")?.id : undefined;
   const draining = !!history?.loginDraining;
   const queue = history?.queue || [];
+  const lastSavedTurn = history?.turns.at(-1);
+  const stoppedTurn = !active && !external && (!history?.goal || history.goal.status === "complete") &&
+    lastSavedTurn?.status === "interrupted" ? lastSavedTurn.id : undefined;
   const { selectedModel, effort, efforts } = resolveTurnSelection(chat, models, selection);
   const hasOverride = !!(selection.model || selection.effort);
   const sendDisabled = busy || !online || uncertain || (!draft.text.trim() && !draft.uploads?.length);
@@ -292,7 +295,8 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
   }
 
   return <div className="composer-wrap">
-    <ChatQueue thread={chat.id} account={account} items={queue} pause={history?.queuePause} busy={busy || !online} sendDisabled={uncertain}
+    <ChatQueue thread={chat.id} account={account} items={queue} pause={history?.queuePause} stoppedTurn={stoppedTurn}
+      busy={busy || !online} sendDisabled={uncertain}
       onChanged={onSent} onRequeue={input => send("queue", input)} />
     {guiOwned && <p className="owner-note">{canRelayHere
       ? (switchAccount ? "GUI 중계는 데스크톱 계정으로 전달합니다. 선택한 계정은 큐에 추가할 때 사용합니다." : "GUI 중계는 데스크톱의 계정과 모델로 전달합니다.")

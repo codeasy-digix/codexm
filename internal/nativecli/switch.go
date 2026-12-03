@@ -157,11 +157,13 @@ func verifyOwnedCLI(ctx context.Context, c config.Config, l Launch) error {
 }
 
 type Usage struct {
-	Account   string    `json:"account"`
-	FiveHour  *int      `json:"five_hour_remaining_percent"`
-	Week      *int      `json:"weekly_remaining_percent"`
-	CheckedAt time.Time `json:"checked_at"`
-	Error     string    `json:"error,omitempty"`
+	Account          string    `json:"account"`
+	FiveHour         *int      `json:"five_hour_remaining_percent"`
+	Week             *int      `json:"weekly_remaining_percent"`
+	CheckedAt        time.Time `json:"checked_at"`
+	Error            string    `json:"error,omitempty"`
+	fiveHourResetsAt *int64
+	weekResetsAt     *int64
 }
 
 func usageFromSnapshot(s accounts.Snapshot, model string) Usage {
@@ -187,8 +189,10 @@ func usageFromSnapshot(s accounts.Snapshot, model string) Usage {
 		switch *w.Minutes {
 		case 300:
 			u.FiveHour = &v
+			u.fiveHourResetsAt = w.ResetsAt
 		case 10080:
 			u.Week = &v
+			u.weekResetsAt = w.ResetsAt
 		}
 	}
 	if u.Error == "" && (u.FiveHour == nil || u.Week == nil) {
