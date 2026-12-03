@@ -26,6 +26,7 @@ var WebMethods = []Method{
 	{"web.models", false, false}, {"web.activity", false, false},
 	{"web.thread", false, false}, {"web.usage", false, false}, {"web.usageReset", true, false},
 	{"web.create", true, false}, {"web.send", true, true}, {"web.interrupt", true, false}, {"web.exit", true, false},
+	{"web.resume", true, true},
 	{"web.queueUpdate", true, false}, {"web.queueCancel", true, false},
 	{"web.queueResume", true, true},
 	{"web.pin", true, false}, {"web.move", true, false}, {"web.archive", true, false},

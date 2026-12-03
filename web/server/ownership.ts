@@ -6,7 +6,7 @@ import { webAdmin } from "./auth";
 
 export const webThreadMethods = new Set([
   "web.history", "web.items", "web.item", "web.activity", "web.thread", "web.send",
-  "web.interrupt", "web.exit", "web.queueUpdate", "web.queueCancel", "web.queueResume", "web.pin",
+  "web.interrupt", "web.exit", "web.resume", "web.queueUpdate", "web.queueCancel", "web.queueResume", "web.pin",
   "web.move", "web.archive", "web.delete", "web.pending", "web.respond", "web.guiRelayStatus",
   "web.skills", "web.artifacts", "web.artifactRegister", "web.goalChange", "web.rename", "web.fork",
   "web.review", "web.compact",
@@ -14,7 +14,7 @@ export const webThreadMethods = new Set([
 
 export const webMemberMethods = new Set([
   "web.catalog", "web.models", "web.create", "web.thread", "web.history", "web.items", "web.item",
-  "web.activity", "web.send", "web.interrupt", "web.exit", "web.queueUpdate", "web.queueCancel",
+  "web.activity", "web.send", "web.interrupt", "web.exit", "web.resume", "web.queueUpdate", "web.queueCancel",
   "web.queueResume", "web.pin", "web.archive", "web.delete", "web.pending", "web.artifacts",
   "web.rename", "web.fork", "web.compact",
 ]);

@@ -58,32 +58,59 @@ export function TurnSettings({ chat, models, loading, modelError, retryModels, s
 
   function bindingHint(kind: "model" | "effort", value: string) {
     const keys = Object.entries(shortcuts).filter(([, action]) => action.kind === kind && action.value === value);
-    return keys.length ? ` · ${keys.map(([shortcut]) => shortcutLabel(shortcut)).join(", ")}` : "";
+    return keys.map(([shortcut]) => shortcutLabel(shortcut)).join(", ");
   }
 
+  const modelOptions: TurnOption[] = [{
+    value: "", text: inheritedModel ? `${inheritedModel} (채팅 설정)` : loading ? "불러오는 중…" : "채팅 설정",
+  }];
+  if (selection.model && !selectedModel) modelOptions.push({
+    value: selection.model, text: selection.model + (loading ? "" : " (선택 불가)"),
+  });
+  modelOptions.push(...models.map(model => ({
+    value: model.model, text: model.displayName || model.model, shortcut: bindingHint("model", model.model),
+  })));
+
+  const inheritedEffortLabel = selectedModel && inheritedEffort && !efforts.includes(inheritedEffort) ? "지원 안 함" : "채팅 설정";
+  const effortOptions: TurnOption[] = [{
+    value: "", text: inheritedEffort ? `${effortLabel(inheritedEffort)} (${inheritedEffortLabel})` : "채팅 설정",
+  }];
+  if (selection.effort && !efforts.includes(selection.effort)) effortOptions.push({
+    value: selection.effort, text: effortLabel(selection.effort) + (loading ? "" : " (선택 불가)"),
+  });
+  effortOptions.push(...efforts.map(effort => ({
+    value: effort, text: effortLabel(effort), shortcut: bindingHint("effort", effort),
+  })));
+
   return <>
-    <select aria-label="모델" value={selection.model} disabled={!models.length} onChange={event => pickModel(event.target.value)}>
-      <option value="">{inheritedModel ? `${inheritedModel} (채팅 설정)` : loading ? "불러오는 중…" : "채팅 설정"}</option>
-      {selection.model && !selectedModel && <option value={selection.model}>{selection.model}{!loading && " (선택 불가)"}</option>}
-      {models.map(model => <option key={model.model} value={model.model}>
-        {model.displayName || model.model}{bindingHint("model", model.model)}
-      </option>)}
-    </select>
+    <TurnPicker label="모델" value={selection.model} options={modelOptions} onChange={pickModel} disabled={!models.length} />
     <button type="button" className="fast-toggle" aria-label="Fast 모드" aria-pressed={selection.fast}
       disabled={!fastAvailable && !selection.fast} title={fastAvailable ? "다음 CodexM 턴의 Fast 모드" : "이 모델에서 Fast를 사용할 수 없습니다."}
       onClick={() => onSelectionChange({ fast: !selection.fast })}>Fast {selection.fast ? "On" : "Off"}</button>
-    <select aria-label="Reasoning effort" value={selection.effort} disabled={!efforts.length && !selection.effort}
-      onChange={event => pickEffort(event.target.value)}>
-      <option value="">{inheritedEffort
-        ? `${effortLabel(inheritedEffort)} (${selectedModel && !efforts.includes(inheritedEffort) ? "지원 안 함" : "채팅 설정"})`
-        : "채팅 설정"}</option>
-      {selection.effort && !efforts.includes(selection.effort) && <option value={selection.effort}>
-        {effortLabel(selection.effort)}{!loading && " (선택 불가)"}
-      </option>}
-      {efforts.map(effort => <option key={effort} value={effort}>{effortLabel(effort)}{bindingHint("effort", effort)}</option>)}
-    </select>
+    <TurnPicker label="Reasoning effort" value={selection.effort} options={effortOptions} onChange={pickEffort}
+      disabled={!efforts.length && !selection.effort} />
     {error && <p className="turn-settings-note inline-error" role="alert">{error}</p>}
     {modelError && <p className="turn-settings-note" role="status">모델 목록을 불러오지 못했습니다. <button type="button" className="text-button" onClick={retryModels}>다시 시도</button></p>}
     {deferred && (selection.model || selection.effort || selection.fast) && <p className="turn-settings-note">선택한 실행 설정은 CodexM의 다음 새 턴에 적용됩니다.</p>}
   </>;
+}
+
+type TurnOption = { value: string; text: string; shortcut?: string };
+
+function TurnPicker({ label, value, options, onChange, disabled }: {
+  label: string;
+  value: string;
+  options: TurnOption[];
+  onChange: (value: string) => void;
+  disabled: boolean;
+}) {
+  return <span className="turn-picker">
+    <select aria-label={label} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
+      {options.map(option => <option key={option.value} value={option.value}>
+        {option.shortcut ? `${option.text} · ${option.shortcut}` : option.text}
+      </option>)}
+    </select>
+    {/* Keep the native menu and keyboard handling with a separate closed label. */}
+    <span className="turn-picker-value" aria-hidden="true"><span>{options.find(option => option.value === value)?.text}</span></span>
+  </span>;
 }

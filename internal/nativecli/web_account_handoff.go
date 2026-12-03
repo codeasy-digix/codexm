@@ -61,7 +61,7 @@ func (w *WebChat) interruptWebThread(ctx context.Context, operation string, p we
 		if err := callWebInput(ctx, owner.client, "turn/interrupt", map[string]any{"threadId": p.Thread, "turnId": p.Turn}, nil); err != nil {
 			return nil, err
 		}
-		if err := w.holdStoppedContinuation(p.Thread, p.Turn, goal); err != nil {
+		if err := w.removeStoppedContinuation(p.Thread, p.Turn, goal); err != nil {
 			return nil, err
 		}
 	}
@@ -85,7 +85,7 @@ func pauseWebGoalForStop(ctx context.Context, client *cr.Client, id string) (*jo
 	return reply.Goal, nil
 }
 
-func (w *WebChat) holdStoppedContinuation(id, turn string, goal *jobs.Goal) error {
+func (w *WebChat) removeStoppedContinuation(id, turn string, goal *jobs.Goal) error {
 	q, err := w.readOwnedQueue(id)
 	if err != nil {
 		return err
@@ -97,8 +97,9 @@ func (w *WebChat) holdStoppedContinuation(id, turn string, goal *jobs.Goal) erro
 	if index < 0 {
 		return nil
 	}
-	q[index].State, q[index].Detail = "held", "사용자가 이전 작업을 중지했습니다."
-	return w.saveOwnedQueue(id, q)
+	// This entry tracks a handoff already started in native history. Every
+	// user-submitted input remains in its original position.
+	return w.saveOwnedQueue(id, slices.Delete(q, index, index+1))
 }
 
 func (w *WebChat) sendWebOnly(ctx context.Context, target *webConnection, r Request, p webParams) (any, error) {

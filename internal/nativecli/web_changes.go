@@ -112,10 +112,10 @@ func (w *WebChat) change(ctx context.Context, c *webConnection, r Request, p web
 	if w.webOnly && r.Method == "web.interrupt" {
 		return w.interruptWebThread(ctx, r.Operation, p)
 	}
+	if r.Method == "web.resume" || (r.Method == "web.queueResume" && p.Mode == "stopped") {
+		return w.resumeStoppedTurn(ctx, c, r, p)
+	}
 	if r.Method == "web.queueResume" {
-		if p.Mode == "stopped" {
-			return w.resumeStoppedTurn(ctx, c, r, p)
-		}
 		return w.resumeWebQueue(ctx, c, p)
 	}
 	if w.webOnly && (r.Method == "web.archive" || r.Method == "web.delete" || r.Method == "web.move") {

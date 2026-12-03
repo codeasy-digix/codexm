@@ -56,7 +56,11 @@ func (w *WebChat) readOwnedQueue(id string) ([]webQueuedInput, error) {
 	if err := json.Unmarshal(b, &q); err != nil {
 		return nil, errors.New("웹 대기열을 읽을 수 없습니다.")
 	}
-	return q, nil
+	// Older versions retained already-started, explicitly stopped handoff
+	// markers in the queue. Never show or rearm those as pending inputs.
+	return slices.DeleteFunc(q, func(input webQueuedInput) bool {
+		return input.ResumeFrom != "" && input.State == "held" && input.Detail == "사용자가 이전 작업을 중지했습니다."
+	}), nil
 }
 
 func (w *WebChat) saveOwnedQueue(id string, q []webQueuedInput) error {

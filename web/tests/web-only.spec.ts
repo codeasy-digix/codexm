@@ -4,6 +4,7 @@ import { createECDH, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChatModel } from "../imports/contracts/web";
+import { chatShortcutStorageKey } from "../imports/ui/chat-shortcuts";
 
 const fixture = process.env.CODEXM_CHAT_GUI_FIXTURE;
 const binary = process.env.CODEXM_CHAT_GUI_BINARY;
@@ -163,12 +164,30 @@ test("Fast toggles the requested speed inside one mobile model row", async ({ br
     const effort = page.getByRole("combobox", { name: "Reasoning effort", exact: true });
     const fast = page.getByRole("button", { name: "Fast 모드", exact: true });
     await expect(model).toBeEnabled();
-    const available = await page.evaluate(() => new Promise<Array<{ model: string; fast?: boolean }>>((resolve, reject) =>
+    const available = await page.evaluate(() => new Promise<ChatModel[]>((resolve, reject) =>
       (window as any).Meteor.apply("codexm.call", ["web.models", { account: "default" }, ""], { noRetry: true },
-        (error: Error | null, models: Array<{ model: string; fast?: boolean }>) => error ? reject(error) : resolve(models))));
-    const fastModel = available.find(item => item.fast);
+        (error: Error | null, models: ChatModel[]) => error ? reject(error) : resolve(models))));
+    const fastModel = available.find(item => item.fast && item.efforts.includes("high"));
     expect(fastModel).toBeDefined();
-    await model.selectOption(fastModel!.model);
+    await page.evaluate(({ key, model }) => localStorage.setItem(key, JSON.stringify({
+      "Alt+Shift+KeyM": { kind: "model", value: model },
+      "Alt+Shift+KeyE": { kind: "effort", value: "high" },
+    })), { key: chatShortcutStorageKey, model: fastModel!.model });
+    await page.reload();
+    await expect(model).toBeEnabled();
+    await page.keyboard.press("Alt+Shift+KeyM");
+    await expect(model).toHaveValue(fastModel!.model);
+    await expect(effort).toBeEnabled();
+    await page.keyboard.press("Alt+Shift+KeyE");
+    await expect(effort).toHaveValue("high");
+    const modelName = fastModel!.displayName || fastModel!.model;
+    for (const [picker, text, shortcut] of [[model, modelName, "Alt+⇧+M"], [effort, "High", "Alt+⇧+E"]] as const) {
+      await expect(picker.locator("option:checked")).toHaveText(`${text} · ${shortcut}`);
+      const closed = picker.locator("+ .turn-picker-value");
+      await expect(closed).toBeVisible();
+      await expect(closed).toHaveText(text);
+      await expect(closed).toHaveCSS("pointer-events", "none");
+    }
     await expect(fast).toBeEnabled();
     await expect(fast).toHaveAttribute("aria-pressed", "false");
     for (const width of [320, 390]) {
@@ -545,6 +564,38 @@ test("the composer keeps uploaded files across reload and submits them to the of
   await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
 });
 
+test("stopping a chat with no waiting input leaves the queue empty and the run button resumes the same chat", async ({ page }) => {
+  await openFixture(page);
+  await page.getByRole("button", { name: "새 채팅", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "채팅 만들기", exact: true }).click();
+  await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
+  const address = page.url();
+  const stop = page.getByRole("button", { name: "현재 턴 중지", exact: true });
+  const run = page.getByRole("button", { name: "즉시 실행", exact: true });
+  const input = page.getByRole("textbox", { name: "메시지", exact: true });
+  await input.fill("GUI_FIXTURE_ACTIVE_STOP_WITHOUT_QUEUE");
+  await run.click();
+  await expect(stop).toBeEnabled();
+  await stop.click();
+  await expect(run).toHaveAttribute("title", "중단한 작업 이어가기");
+  await expect(page.getByRole("button", { name: "대기열 재개", exact: true })).toHaveCount(0);
+  await expect(page.locator(".queue-entry")).toHaveCount(0);
+
+  await expect(input).toHaveValue("");
+  await run.click();
+  await expect(stop).toBeEnabled();
+  await expect(page.locator(".user-message").getByText(/^이 채팅에서 진행하던 미완료 작업을 계속 진행하세요/)).toHaveCount(1);
+  await stop.click();
+  await expect(run).toHaveAttribute("title", "중단한 작업 이어가기");
+  await input.fill("continue");
+  await run.click();
+  await expect(page.locator(".user-message").getByText("continue", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(address);
+  await expect(page.locator(".queue-entry")).toHaveCount(0);
+  await stop.click();
+  await expect(run).toHaveAttribute("title", "중단한 작업 이어가기");
+});
+
 test("an account change only takes effect when a chat input is submitted", async ({ page }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   let holdMode: "immediate" | "queue" | undefined;
@@ -640,6 +691,7 @@ test("an account change only takes effect when a chat input is submitted", async
   await page.getByRole("button", { name: "현재 턴 중지", exact: true }).click();
   const paused = page.getByText("대기열 일시 중지", { exact: true });
   await expect(paused).toBeVisible();
+  await expect(continuation).toHaveCount(0);
   await expect(page.getByRole("button", { name: "현재 턴 중지", exact: true })).toHaveCount(0);
   await page.reload();
   await expect(paused).toBeVisible();
@@ -661,7 +713,8 @@ test("an account change only takes effect when a chat input is submitted", async
   await page.goto(draftAddress);
   await expect(paused).toBeVisible();
   await expect(account).toHaveValue("first-browser-login");
-  await page.getByRole("button", { name: "중단한 작업 이어가기", exact: true }).click();
+  await expect(input).toHaveValue("");
+  await page.getByRole("button", { name: "즉시 실행", exact: true }).click();
   await expect(page.locator(".user-message").getByText(/^이 채팅에서 진행하던 미완료 작업을 계속 진행하세요/)).toHaveCount(2);
   await expect(paused).toBeVisible();
   expect(pendingCount()).toBe(2);

@@ -48,7 +48,8 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
     writePromptDraft(chat.id, next);
     if (mounted.current) setDraft(next);
   }
-  const [action, setAction] = useState<SendMode | "stop" | "upload">();
+  const [action, setAction] = useState<SendMode | "resume" | "stop" | "upload">();
+  const [continued, setContinued] = useState<{ previous: string; turnId?: string }>();
   const busy = action !== undefined;
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -73,18 +74,32 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
   const plainMessage = !draft.goal && !draft.plan && draft.skills.length === 0;
   const relayingDraft = !!relayID && draft.text === relayText.current;
   const uncertain = !!draft.pending && !busy && !relayingDraft;
+  const lastSavedTurn = history?.turns.at(-1);
+  const starting = continued?.previous === lastSavedTurn?.id ? continued : undefined;
+  const startingTurn = starting?.turnId && starting.turnId !== liveTurn?.id ? starting.turnId : undefined;
   const active = external ? delivery?.state === "ready" || delivery?.state === "waiting" || (guiOwned && !!delivery?.turnId)
-    : liveTurn ? liveTurn.status === "inProgress" : history?.thread.status.type === "active";
+    : !!startingTurn || (liveTurn ? liveTurn.status === "inProgress" : history?.thread.status.type === "active");
   const turn = external ? observedTurn || delivery?.turnId : active
-    ? liveTurn?.id ?? history?.turns.slice().reverse().find(t => t.status === "inProgress")?.id : undefined;
+    ? startingTurn ?? liveTurn?.id ?? history?.turns.slice().reverse().find(t => t.status === "inProgress")?.id : undefined;
   const draining = !!history?.loginDraining;
   const queue = history?.queue || [];
-  const lastSavedTurn = history?.turns.at(-1);
-  const stoppedTurn = !active && !external && (!history?.goal || history.goal.status === "complete") &&
+  const canResumeGoal = history?.goal?.status === "paused";
+  const stoppedTurn = history?.queuePause && !active && !external && !starting &&
+    (!history.goal || history.goal.status === "complete" || canResumeGoal) &&
     lastSavedTurn?.status === "interrupted" ? lastSavedTurn.id : undefined;
+  const hasInput = !!draft.text.trim() || !!draft.uploads?.length;
+  const runToContinue = !!stoppedTurn && !hasInput && plainMessage;
   const { selectedModel, effort, efforts } = resolveTurnSelection(chat, models, selection);
   const hasOverride = !!(selection.model || selection.effort);
-  const sendDisabled = busy || !online || uncertain || (!draft.text.trim() && !draft.uploads?.length);
+  const settingsError = (hasOverride || selection.fast) && !selectedModel ? "선택한 계정에서 사용할 수 있는 모델을 골라 주세요." :
+    hasOverride && effort && !efforts.includes(effort) ? "선택한 모델에서 지원하는 effort를 골라 주세요." :
+    selection.fast && !selectedModel?.fast ? "선택한 모델은 Fast를 지원하지 않습니다. 모델을 바꾸거나 Fast를 끄세요." : "";
+  const turnSettings = selectedModel ? {
+    ...(selectedModel.fast ? { service_tier: selection.fast ? "fast" : "default" } : {}),
+    ...(hasOverride ? { model: selectedModel.model, effort } : {}),
+  } : {};
+  const actionDisabled = busy || !online || uncertain;
+  const sendDisabled = actionDisabled || !hasInput;
   const uploadDisabled = busy || !online || !!draft.pending;
 
   async function addUploads(files: File[]) {
@@ -194,24 +209,15 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
     }
     const usesSettings = mode !== "relay" && (!external || switchAccount || transfer) && (mode === "immediate" || webOnly);
     if (usesSettings) {
-      const issue = (hasOverride || selection.fast) && !selectedModel ? "선택한 계정에서 사용할 수 있는 모델을 골라 주세요." :
-        hasOverride && effort && !efforts.includes(effort) ? "선택한 모델에서 지원하는 effort를 골라 주세요." :
-        selection.fast && !selectedModel?.fast ? "선택한 모델은 Fast를 지원하지 않습니다. 모델을 바꾸거나 Fast를 끄세요." : "";
-      if (issue) {
+      if (settingsError) {
         // An existing turn can accept input under its own settings. Bind
         // this request so it cannot become a new turn with a fallback.
         if (!turn || mode !== "immediate" || switchAccount || transfer || sent.goal || sent.plan) {
-          setError(issue);
+          setError(settingsError);
           return "rejected";
         }
         parameters.turn_id = turn;
-      } else {
-        if (selectedModel?.fast) parameters.service_tier = selection.fast ? "fast" : "default";
-        if (hasOverride && selectedModel) {
-          parameters.model = selectedModel.model;
-          if (effort) parameters.effort = effort;
-        }
-      }
+      } else Object.assign(parameters, turnSettings);
     }
     inFlight.current = true;
     setAction(mode);
@@ -266,11 +272,41 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
   }
 
   function chooseDelivery(mode: "relay" | "immediate") {
+    if (mode === "immediate" && runToContinue) {
+      void resumeStopped();
+      return;
+    }
     const transfer = mode === "relay" ? !guiOwned : guiOwned;
     if (transfer && draftRef.current.text.trim().toLowerCase() !== "/exit") {
       setHandoff({ mode, turn: observedTurn || turn });
     } else {
       void send(mode);
+    }
+  }
+
+  async function resumeStopped() {
+    if (!stoppedTurn || actionDisabled || relayID || inFlight.current) return;
+    if (!accountAvailable || settingsError && !canResumeGoal) {
+      setError(!accountAvailable ? "선택한 계정을 사용할 수 없습니다. 헤더에서 다른 계정을 골라 주세요." : settingsError);
+      return;
+    }
+    inFlight.current = true;
+    setAction("resume");
+    setError("");
+    setNotice("");
+    try {
+      const result = await call<{ mode?: string; turn_id?: string }>("web.resume", {
+        thread_id: chat.id, turn_id: stoppedTurn, account, queue_pause: history?.queuePause, ...turnSettings,
+      }, crypto.randomUUID());
+      if (!result.turn_id && result.mode !== "goal") throw new Error("재개 결과를 확인할 수 없습니다.");
+      setContinued({ previous: stoppedTurn, turnId: result.turn_id });
+      setNotice(result.mode === "goal" ? "중지한 목표를 이어갑니다." : "중단한 작업을 이어갑니다.");
+    } catch (reason) {
+      setError((reason as Error).message);
+    } finally {
+      inFlight.current = false;
+      setAction(undefined);
+      if (mounted.current) onSent();
     }
   }
 
@@ -295,7 +331,7 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
   }
 
   return <div className="composer-wrap">
-    <ChatQueue thread={chat.id} account={account} items={queue} pause={history?.queuePause} stoppedTurn={stoppedTurn}
+    <ChatQueue thread={chat.id} account={account} items={queue} pause={history?.queuePause}
       busy={busy || !online} sendDisabled={uncertain}
       onChanged={onSent} onRequeue={input => send("queue", input)} />
     {guiOwned && <p className="owner-note">{canRelayHere
@@ -328,7 +364,8 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
       <PromptEditor admin={admin} thread={chat.id} account={account} draft={draft} disabled={busy}
         onChange={next => { if (!inFlight.current) save(next); }} suggestion={active || relayID ? undefined : suggestion}
         onCommand={onCommand}
-        placeholder={active ? "현재 작업에 개입하거나 다음 요청을 큐에 추가하세요" : "Codex에게 요청하세요"}
+        placeholder={active ? "현재 작업에 개입하거나 다음 요청을 큐에 추가하세요" :
+          runToContinue ? "즉시 실행을 누르면 중단한 작업을 이어갑니다" : "Codex에게 요청하세요"}
         onKeyDown={event => {
           const mode = composerAction(event.nativeEvent, queueModifier);
           if (mode) {
@@ -353,10 +390,12 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
             onClick={() => chooseDelivery("relay")} disabled={sendDisabled || !!relayID || !canRelay || !plainMessage}>
             {action === "relay" || (relayID && relayHandoff !== "web") ? "중계 중…" : "GUI 중계"}
           </button>}
-          <button className={canDirect ? "primary" : undefined} aria-busy={action === "immediate" || relayHandoff === "web"}
-            aria-keyshortcuts={canDirect ? "Enter" : undefined}
-            onClick={() => chooseDelivery("immediate")} disabled={sendDisabled || !!relayID || !(canDirect || guiOwned && canTransfer)}>
-            {action === "immediate" || relayHandoff === "web" ? "전달 중…" : "즉시 실행"}
+          <button className={canDirect ? "primary" : undefined} aria-busy={action === "immediate" || action === "resume" || relayHandoff === "web"}
+            aria-keyshortcuts={canDirect && hasInput ? "Enter" : undefined}
+            title={runToContinue ? "중단한 작업 이어가기" : undefined}
+            onClick={() => chooseDelivery("immediate")}
+            disabled={actionDisabled || (!hasInput && !runToContinue) || !!relayID || !(canDirect || guiOwned && canTransfer)}>
+            {action === "resume" ? "재개 중…" : action === "immediate" || relayHandoff === "web" ? "전달 중…" : "즉시 실행"}
           </button>
         </div>
       </div>

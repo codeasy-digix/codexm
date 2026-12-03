@@ -26,12 +26,11 @@ function readRecalledDraft(key: string): RecalledDraft | undefined {
   } catch { /* Storage may be disabled. The current editor still works. */ }
 }
 
-export function ChatQueue({ thread, account, items, pause, stoppedTurn, busy, sendDisabled, onChanged, onRequeue }:{
+export function ChatQueue({ thread, account, items, pause, busy, sendDisabled, onChanged, onRequeue }:{
   thread: string;
   account: string;
   items: QueuedInput[];
   pause?: string;
-  stoppedTurn?: string;
   busy: boolean;
   sendDisabled: boolean;
   onChanged: () => void;
@@ -121,21 +120,19 @@ export function ChatQueue({ thread, account, items, pause, stoppedTurn, busy, se
     }
   }
 
-  async function resume(turn?: string) {
+  async function resume() {
     if (!pause || locked || inFlight.current) return;
     inFlight.current = true;
     setPending(true);
     setError("");
     setNotice("");
     try {
-      const result = await call<{ queue_resumed?: boolean; turn_id?: string }>("web.queueResume", {
-        thread_id: thread, account, queue_pause: pause, ...(turn ? { mode: "stopped", turn_id: turn } : {}),
+      const result = await call<{ queue_resumed?: boolean }>("web.queueResume", {
+        thread_id: thread, account, queue_pause: pause,
       }, crypto.randomUUID());
-      if (turn ? !result.turn_id : !result.queue_resumed) {
+      if (!result.queue_resumed) {
         setUncertain(true);
-        setError("재개 결과를 확인할 수 없습니다.");
-      } else if (turn) {
-        setNotice("중단한 작업을 이어갑니다.");
+        setError("대기열 재개 결과를 확인할 수 없습니다.");
       }
     } catch (reason) {
       const message = (reason as Error).message;
@@ -149,8 +146,7 @@ export function ChatQueue({ thread, account, items, pause, stoppedTurn, busy, se
   }
 
   return <>
-    {pause && <div className="queue-paused"><span role="status">대기열 일시 중지</span>
-      {stoppedTurn && <button type="button" disabled={locked} onClick={() => void resume(stoppedTurn)}>중단한 작업 이어가기</button>}
+    {pause && head && <div className="queue-paused"><span role="status">대기열 일시 중지</span>
       <button type="button" disabled={locked} onClick={() => void resume()}>대기열 재개</button></div>}
     {items.length > 0 && <details className="queue-preview">
       <summary><strong>{waitingCount ? `대기 중인 입력 ${waitingCount}개` : "이전 작업 이어가기"}</strong>

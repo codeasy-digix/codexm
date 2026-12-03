@@ -211,6 +211,32 @@ button:hover { background: var(--hover); }
 .reset-credit-confirm { padding: 12px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--surface); }
 .reset-credit-confirm .button-row { margin-top: 10px; }
 .usage-result { color: var(--accent); margin-top: 12px; }
+.turn-picker { position: relative; display: grid; min-width: 0; }
+.turn-picker select { appearance: none; }
+.turn-picker-value {
+  position: absolute;
+  inset: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  padding-inline: 6px 9px;
+  border-radius: 9px;
+  background: var(--panel);
+  font-size: 12px;
+  pointer-events: none;
+}
+.turn-picker-value > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-picker-value::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.turn-picker select:disabled + .turn-picker-value { color: var(--muted); }
 .fast-toggle {
   height: var(--header-control-height);
   width: 54px;

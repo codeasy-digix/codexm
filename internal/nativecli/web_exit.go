@@ -95,7 +95,7 @@ func (w *WebChat) exitWebThread(ctx context.Context, r Request, p webParams) (an
 			return nil, err
 		}
 		if interrupted != "" {
-			if err := w.holdStoppedContinuation(p.Thread, interrupted, goal); err != nil {
+			if err := w.removeStoppedContinuation(p.Thread, interrupted, goal); err != nil {
 				return nil, err
 			}
 		}

@@ -84,7 +84,7 @@ test("separate logins can use only their own web chats, including cached data an
       expect(await scoped()).not.toContain(theirs);
       expect((await call(page, "web.history", { thread_id: mine })).result?.thread.id).toBe(mine);
       for (const method of ["web.thread", "web.history", "web.activity", "codexm.cachedHistory", "codexm.prefetchHistory", "web.items",
-        "web.send", "web.fork", "web.archive", "web.rename", "web.queueResume", "web.artifacts"]) {
+        "web.send", "web.resume", "web.fork", "web.archive", "web.rename", "web.queueResume", "web.artifacts"]) {
         expect((await call(page, method, { thread_id: theirs, web_principal: "owner" })).code, method).toBe("chat_not_found");
       }
       expect((await page.request.post(url + "/uploads/" + theirs, { headers: { Origin: url!,

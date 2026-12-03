@@ -187,8 +187,8 @@ func TestWebQueueRetainsInputIfContinuationStops(t *testing.T) {
 		}
 	}
 	q, err = w.readOwnedQueue(id)
-	if err != nil || len(q) != 2 || q[0].State != "held" || q[1].ID != queued["queued_id"] || q[1].State != "pending" {
-		t.Fatal("the follow-up must stay queued after the continuation stops", q, err)
+	if err != nil || len(q) != 1 || q[0].ID != queued["queued_id"] || q[0].State != "pending" {
+		t.Fatal("only the follow-up should stay queued after the continuation stops", q, err)
 	}
 	w.Close()
 	reopened := NewWebChat(f.ctx, f.c)
@@ -259,6 +259,10 @@ func TestWebStopPausesGoalAndPreservesNativeQueue(t *testing.T) {
 	if queue, err := readWebQueue(f.ctx, connection.client, id); err != nil || len(queue.Data) != 1 || f.requests() != 1 {
 		t.Fatal("native queue was altered by Stop", len(queue.Data), err)
 	}
+	if _, err := call("web.resume", map[string]any{"thread_id": id, "account": "alpha", "turn_id": turns[0].ID,
+		"queue_pause": stopped["queue_pause"]}); err == nil || !strings.Contains(err.Error(), "Codex 기본 대기열") {
+		t.Fatal("continuing the goal should not release an existing native queue", err)
+	}
 	f.once.Do(func() { close(f.release) })
 	if _, err := call("web.queueResume", map[string]any{"thread_id": id, "account": "alpha", "queue_pause": stopped["queue_pause"]}); err != nil {
 		t.Fatal(err)
@@ -291,18 +295,18 @@ func TestWebResumeStoppedTurnLeavesFollowingInputPaused(t *testing.T) {
 		t.Fatal("the selected turn did not stop", stopped, err)
 	}
 	waitWebNativeTurn(t, f, w.connections["alpha"], id, turn, "interrupted")
-	params := map[string]any{"thread_id": id, "account": "alpha", "mode": "stopped", "turn_id": turn, "queue_pause": "stale"}
-	if _, err := call("web.queueResume", params); err == nil {
+	params := map[string]any{"thread_id": id, "account": "alpha", "turn_id": turn, "queue_pause": "stale"}
+	if _, err := call("web.resume", params); err == nil {
 		t.Fatal("a stale pause was allowed to resume a turn")
 	}
 	f.once.Do(func() { close(f.release) })
 	params["queue_pause"] = stopped["queue_pause"]
-	resumed, err := call("web.queueResume", params)
+	resumed, err := call("web.resume", params)
 	if err != nil || resumed["thread_id"] != id || resumed["turn_id"] == turn {
 		t.Fatal("the same chat did not start a continuation", resumed, err)
 	}
 	assertFixtureModelLogin(t, f, ContinuePrompt, "alpha")
-	if _, err := call("web.queueResume", params); err == nil {
+	if _, err := call("web.resume", params); err == nil {
 		t.Fatal("the same stopped turn was resumed twice")
 	}
 	if err := w.advanceOwnedQueue(f.ctx, id); err != nil {
