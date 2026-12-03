@@ -111,13 +111,15 @@ test("separate logins can use only their own web chats, including cached data an
     expect((await call(member, "web.guiQuitPreview")).code).toBe("forbidden");
     expect((await call(member, "web.usageReset", { credit_id: "fixture-credit" })).code).toBe("forbidden");
     expect((await call(member, "codexm.applyChatDefaults", { account: "first-browser-login" })).code).toBe("forbidden");
-    expect((await call(owner, "codexm.applyChatDefaults", { fast: false })).code).toBeUndefined();
-    for (const [page, value] of [[owner, "유지 · Off"], [member, "유지 · 채팅별 설정"]] as const) {
+    expect((await call(owner, "codexm.applyChatDefaults", { fast: true })).code).toBeUndefined();
+    for (const page of [owner, member]) {
+      await expect(page.getByRole("button", { name: "Fast 모드", exact: true }))
+        .toHaveAttribute("aria-pressed", page === owner ? "true" : "false");
       await page.getByRole("button", { name: "설정", exact: true }).click();
       const dialog = page.getByRole("dialog");
       await dialog.getByRole("navigation").getByRole("button", { name: "전체 채팅", exact: true }).click();
       await expect(dialog.getByRole("combobox", { name: "계정", exact: true })).toHaveCount(page === owner ? 1 : 0);
-      await expect(dialog.getByRole("combobox", { name: "Fast 모드", exact: true }).locator("option:checked")).toHaveText(value);
+      await expect(dialog.getByRole("combobox", { name: "Fast 모드", exact: true })).toHaveValue("");
     }
   } finally {
     await Promise.all([ownerContext.close(), memberContext.close()]);

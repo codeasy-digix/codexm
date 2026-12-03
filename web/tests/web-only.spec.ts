@@ -838,6 +838,8 @@ test("account and model changes preserve effort and bulk settings apply to every
     await fast(other).click();
 
     let dialog = await defaults();
+    await expect(dialog.locator("option").filter({ hasText: /^(?:유지|채팅별)/ })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "전체 채팅에 적용", exact: true })).toBeDisabled();
     await dialog.getByRole("combobox", { name: "Fast 모드", exact: true }).selectOption("off");
     await dialog.getByRole("button", { name: "전체 채팅에 적용", exact: true }).click();
     await expect(dialog.getByText("선택한 항목을 전체 채팅에 적용했습니다.")).toBeVisible();
@@ -865,9 +867,27 @@ test("account and model changes preserve effort and bulk settings apply to every
       await expect(fast(target)).toHaveAttribute("aria-pressed", "true");
     }
     await effort(page).selectOption("high");
+    await account(page).selectOption("second-browser-login");
     await page.reload();
     await expect(effort(page)).toHaveValue("high");
+    await expect(account(page)).toHaveValue("second-browser-login");
     await expect(effort(other)).toHaveValue("medium");
+    await expect(account(other)).toHaveValue("first-browser-login");
+
+    dialog = await defaults();
+    const apply = dialog.getByRole("button", { name: "전체 채팅에 적용", exact: true });
+    await expect(apply).toBeDisabled();
+    // Reapplying the same value is another explicit reset of that field.
+    await dialog.getByRole("combobox", { name: "계정", exact: true }).selectOption("first-browser-login");
+    await apply.click();
+    await expect(dialog.getByText("선택한 항목을 전체 채팅에 적용했습니다.")).toBeVisible();
+    await dialog.getByRole("button", { name: "닫기" }).click();
+    await expect(account(page)).toHaveValue("first-browser-login");
+    await expect(effort(page)).toHaveValue("high");
+    await account(page).selectOption("second-browser-login");
+    await page.reload();
+    await expect(account(page)).toHaveValue("second-browser-login");
+    await expect(account(other)).toHaveValue("first-browser-login");
 
     await other.getByRole("button", { name: "새 채팅", exact: true }).click();
     const newChat = other.getByRole("dialog");
