@@ -15,6 +15,7 @@ import { TurnSettings } from "./TurnSettings";
 import { readChatShortcuts } from "./chat-shortcuts";
 import { useCatalog, useChatActivity, useChatHistory, useChatModels } from "./chat-hooks";
 import { useChatSettings } from "./chat-settings";
+import { useChatViewport } from "./chat-viewport";
 import { useHistoryPrefetch } from "./history-prefetch";
 import { forgetLastChat, readLastChat, rememberLastChat } from "./last-chat";
 import { useMobileSidebarSwipe } from "./sidebar-swipe";
@@ -110,11 +111,10 @@ export function App() {
   const projectNames = new Map<string, number>();
   for (const p of projects) projectNames.set(p.name, (projectNames.get(p.name) ?? 0) + 1);
   const workspace = useRef<HTMLDivElement>(null);
-  const scroll=useRef<HTMLDivElement>(null),stick=useRef(true),anchor=useRef<{height:number;top:number;thread:string;revision:number}|null>(null);
+  const { scroll, viewed, showLatest, toLatest, onScroll, loadOlder } = useChatViewport(
+    selected, !!history, chatState.olderRevision, history?.nextCursor ? chatState.loadOlder : undefined,
+  );
   useMobileSidebarSwipe(workspace, ready && !desktop && !dialog && !menu, sidebar, setSidebar);
-  const viewed = useRef(new Map<string, { chat: ChatThread; top: number; bottom: boolean }>());
-  const viewport = useRef({ thread: "", restored: false });
-  const hasHistory = !!history;
   const first=new Date().getHours()<12?"무엇부터 시작할까요?":"어떤 작업을 이어갈까요?";
   const executionAccount = history?.executionAccount;
   const pendingAccountChange = !!executionAccount && executionAccount !== (account === "default" ? defaultAccount || account : account);
@@ -186,18 +186,13 @@ export function App() {
       if (!id && event.data.path !== "/") return;
       restoringChat.current = "";
       const next = chatPath(id);
-      const previous = viewed.current.get(id);
-      if (previous) previous.bottom = true;
+      if (id) toLatest(id);
       const sameRoute = id ? chatIdFromPath(location.pathname) === id : location.pathname === "/";
       if (!sameRoute) {
         window.history.pushState(null, "", next);
         onPopState();
       } else if (id && openError) {
         setOpenAttempt(attempt => attempt + 1);
-      } else if (id && viewport.current.thread === id && scroll.current) {
-        anchor.current = null;
-        stick.current = true;
-        scroll.current.scrollTop = scroll.current.scrollHeight;
       }
       setSidebar(false);
       setDialog(null);
@@ -211,7 +206,7 @@ export function App() {
       window.removeEventListener("popstate", onPopState);
       worker?.removeEventListener("message", onNotification);
     };
-  }, [openError]);
+  }, [openError, toLatest, viewed]);
   useEffect(() => {
     if (!access.online || !threadId || selected) return;
     let current = true;
@@ -239,27 +234,6 @@ export function App() {
     return () => { current = false; };
   }, [access.online, access.principal, path, threadId, selected, openAttempt]);
   useEffect(() => { setMenu(false); }, [selected?.id, account]);
-  useLayoutEffect(()=>{
-    const thread = selected?.id ?? "";
-    if (viewport.current.thread !== thread) {
-      viewport.current = { thread, restored: false };
-      anchor.current = null;
-    }
-    const node = scroll.current;
-    if (!node || !thread || !hasHistory) return;
-    if (!viewport.current.restored) {
-      const saved = viewed.current.get(thread);
-      stick.current = saved?.bottom ?? true;
-      node.scrollTop = stick.current ? node.scrollHeight : saved?.top ?? 0;
-      viewport.current.restored = true;
-    } else if (anchor.current?.thread === thread && anchor.current.revision === chatState.olderRevision) {
-      node.scrollTop = node.scrollHeight - anchor.current.height + anchor.current.top;
-      anchor.current = null;
-    } else if (stick.current && !anchor.current) node.scrollTop = node.scrollHeight;
-  },[turns, selected?.id, hasHistory, chatState.olderRevision]);
-  useLayoutEffect(() => {
-    if (selected && !viewed.current.has(selected.id)) rememberPosition(selected, 0, true);
-  }, [selected]);
   useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){setSidebar(false);setMenu(false);}};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[]);
 
   useEffect(() => {
@@ -385,26 +359,6 @@ export function App() {
     } catch (reason) { setError((reason as Error).message); }
     finally { setPinPending(current => current.filter(id => id !== target.id)); }
   }
-  async function loadOlder() {
-    const node=scroll.current;if(!node||!selected||anchor.current||!history?.nextCursor)return;
-    const request = {height:node.scrollHeight,top:node.scrollTop,thread:selected.id,revision:chatState.olderRevision+1};
-    anchor.current = request;
-    const loaded = await chatState.loadOlder();
-    if (!loaded && anchor.current === request) anchor.current = null;
-  }
-
-  function rememberPosition(chat: ChatThread, top: number, bottom: boolean) {
-    viewed.current.delete(chat.id);
-    viewed.current.set(chat.id, { chat, top, bottom });
-    if (viewed.current.size > 12) viewed.current.delete(viewed.current.keys().next().value!);
-  }
-  function scrolled(node: HTMLDivElement) {
-    if (!selected || !hasHistory || !viewport.current.restored) return;
-    stick.current = node.scrollHeight - node.clientHeight - node.scrollTop < 100;
-    rememberPosition(selected, node.scrollTop, stick.current);
-    if (node.scrollTop < 90) void loadOlder();
-  }
-
   if (access.status === "anonymous") return <Login passwordMode={access.password} message={access.message} />;
   if (!ready) return <main className="login">
     <p role={access.status === "unavailable" ? "alert" : "status"}>{access.message || "로그인 상태를 확인하고 있습니다…"}</p>
@@ -504,24 +458,34 @@ export function App() {
         thread={selected.id} account={account} canControl={!!history.webOnly && !isArchived}
         online={access.online} switchAccount={switchAccount} onChanged={() => void chatState.refresh()} />}
       {!dialog&&error&&<div role="alert" className="banner error-banner">{error}</div>}{notice&&<div role="status" className="banner notice-banner">{notice}<button aria-label="알림 닫기" onClick={()=>setNotice("")}>×</button></div>}
-      <div className="message-scroll" ref={scroll} aria-label="대화 내용" onScroll={e=>scrolled(e.currentTarget)}>
-        {selected?<div className="message-inner">
-          {history?.nextCursor&&<button className="older-button" disabled={chatState.loadingOlder} onClick={()=>void loadOlder()}>{chatState.loadingOlder?"이전 메시지를 불러오는 중…":"이전 메시지 불러오기"}</button>}
-          {chatState.loading&&<p className="loading-message" role="status">최근 대화를 불러오는 중…</p>}
-          {chatState.error&&<p role="alert" className="inline-error">{chatState.error}</p>}
-          {(!!turns.length || !!history?.relayedInputs?.length) && <ChatMessages thread={selected.id} turns={turns} account={account}
-            external={history?.thread.externalOwner} liveTurnId={liveTurnId}
-            relayedInputs={history?.relayedInputs} hasOlder={!!history?.nextCursor} cwd={selected.cwd} files={fileState.files} refs={fileState.refs}/>}
-          {history&&!turns.length&&!history.relayedInputs?.length&&<div className="empty-conversation"><h2>{isArchived?"보관된 대화입니다":"표시할 메시지가 없습니다"}</h2><p>{isArchived?"현재 Codex 원본에서 조회되는 메시지가 없습니다.":"요청을 입력하면 이 대화에서 작업을 이어갑니다."}</p></div>}
-        </div>:path !== "/" ? <div className="message-inner">
-          {(openError || !threadId)
-            ? <div className="empty-conversation" role="alert">
-              <p>{openError || "채팅 주소가 올바르지 않습니다."}</p>
-              {!!threadId && <button className="text-button" type="button" onClick={() => setOpenAttempt(attempt => attempt + 1)}>다시 불러오기</button>}
-              <a href="/" onClick={event => {event.preventDefault();navigate("",true);}}>전체 채팅</a>
-            </div>
-            : <p className="loading-message" role="status">채팅을 불러오는 중…</p>}
-        </div>:<div className="welcome"><span className="welcome-mark">C</span><p className="eyebrow">CODEXM · LOCAL WORKSPACE</p><h2>{first}</h2><p>최근 채팅을 이어가거나,<br/>프로젝트에서 새 작업을 시작하세요.</p><button className="primary" disabled={!newChatReady} onClick={()=>openDialog({kind:"new"})}>＋ 새 채팅 시작</button></div>}
+      <div className="message-pane">
+        <div id="chat-transcript" className="message-scroll" ref={scroll} tabIndex={-1} aria-label="대화 내용" onScroll={e=>onScroll(e.currentTarget)}>
+          {selected?<div className="message-inner">
+            {history?.nextCursor&&<button className="older-button" disabled={chatState.loadingOlder} onClick={()=>void loadOlder()}>{chatState.loadingOlder?"이전 메시지를 불러오는 중…":"이전 메시지 불러오기"}</button>}
+            {chatState.loading&&<p className="loading-message" role="status">최근 대화를 불러오는 중…</p>}
+            {chatState.error&&<p role="alert" className="inline-error">{chatState.error}</p>}
+            {(!!turns.length || !!history?.relayedInputs?.length) && <ChatMessages thread={selected.id} turns={turns} account={account}
+              external={history?.thread.externalOwner} liveTurnId={liveTurnId}
+              relayedInputs={history?.relayedInputs} hasOlder={!!history?.nextCursor} cwd={selected.cwd} files={fileState.files} refs={fileState.refs}/>}
+            {history&&!turns.length&&!history.relayedInputs?.length&&<div className="empty-conversation"><h2>{isArchived?"보관된 대화입니다":"표시할 메시지가 없습니다"}</h2><p>{isArchived?"현재 Codex 원본에서 조회되는 메시지가 없습니다.":"요청을 입력하면 이 대화에서 작업을 이어갑니다."}</p></div>}
+          </div>:path !== "/" ? <div className="message-inner">
+            {(openError || !threadId)
+              ? <div className="empty-conversation" role="alert">
+                <p>{openError || "채팅 주소가 올바르지 않습니다."}</p>
+                {!!threadId && <button className="text-button" type="button" onClick={() => setOpenAttempt(attempt => attempt + 1)}>다시 불러오기</button>}
+                <a href="/" onClick={event => {event.preventDefault();navigate("",true);}}>전체 채팅</a>
+              </div>
+              : <p className="loading-message" role="status">채팅을 불러오는 중…</p>}
+          </div>:<div className="welcome"><span className="welcome-mark">C</span><p className="eyebrow">CODEXM · LOCAL WORKSPACE</p><h2>{first}</h2><p>최근 채팅을 이어가거나,<br/>프로젝트에서 새 작업을 시작하세요.</p><button className="primary" disabled={!newChatReady} onClick={()=>openDialog({kind:"new"})}>＋ 새 채팅 시작</button></div>}
+        </div>
+        {selected && showLatest && <button type="button" className="chat-to-latest" aria-label="맨 아래로" title="맨 아래로"
+          aria-controls="chat-transcript" onClick={() => {
+            toLatest(selected.id);
+            scroll.current?.focus({ preventScroll: true });
+          }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v15m-6-6 6 6 6-6" /></svg>
+        </button>}
       </div>
       {chat && !isArchived && <ChatActivityLabel activity={openActivity} known={activity.writersKnown} lastTurn={turns.at(-1)} footer />}
       {selected && pending.length > 0 && <div className="pending-requests" aria-live="polite">
@@ -548,7 +512,7 @@ export function App() {
         selection={selection}
         onCommand={command => openDialog({ kind: "command", chat, command, account })}
         onSent={id => {
-          stick.current = true;
+          toLatest(chat.id);
           if (id && id !== chat.id) {
             navigate(id, true);
           } else {

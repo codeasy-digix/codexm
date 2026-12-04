@@ -95,6 +95,24 @@ button:hover { background: var(--hover); }
 .sections button[aria-pressed="true"], .sidebar button.selected { background: var(--row-current); color: var(--accent); }
 .chat-header-controls select { color: inherit; }
 .assistant-message, .empty-conversation h2 { color: inherit; }
+.message-pane { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.message-scroll { overflow-anchor: none; }
+.chat-to-latest {
+  position: absolute;
+  z-index: 2;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--field-line);
+  border-radius: 50%;
+  background: var(--panel);
+  box-shadow: 0 3px 12px #0002;
+}
 .user-message p { background: var(--message-bg); border: 1px solid var(--message-line); border-radius: 16px 16px 5px 16px; }
 .connection-banner { flex-shrink: 0; background: var(--surface); color: var(--muted); border-bottom: 1px solid var(--line); }
 .connection-banner button { font-size: inherit; }

@@ -151,6 +151,62 @@ test("mobile notifications reveal the latest reply and retry an unresolved chat"
   }
 });
 
+test("mobile rotation preserves the visible message and the jump button returns to the latest", async ({ browser }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const portrait = { width: 390, height: 844 };
+  const landscape = { width: 844, height: 390 };
+  const context = await browser.newContext({ viewport: portrait, isMobile: true, hasTouch: true });
+  try {
+    const page = await context.newPage();
+    await openFixture(page, url! + "/chat/" + config.thread);
+    const messages = page.getByLabel("대화 내용");
+    const jump = page.getByRole("button", { name: "맨 아래로", exact: true });
+    const gap = () => messages.evaluate(node => node.scrollHeight - node.clientHeight - node.scrollTop);
+    await expect(page.getByText("페이지 이력 26", { exact: true })).toBeVisible();
+    await expect.poll(gap).toBeLessThan(3);
+    await expect(jump).toHaveCount(0);
+
+    // The latest reply should stay in view even when rotation shrinks the pane.
+    await page.setViewportSize(landscape);
+    await expect.poll(gap).toBeLessThan(3);
+    await page.setViewportSize(portrait);
+    await expect.poll(gap).toBeLessThan(3);
+
+    await messages.evaluate(node => { node.scrollTop = 0; });
+    await expect(page.getByText("페이지 이력 17", { exact: true })).toBeVisible();
+    await expect.poll(() => messages.evaluate(node => node.scrollTop)).toBeGreaterThan(200);
+
+    const marker = page.getByText("페이지 이력 22", { exact: true });
+    await marker.evaluate(text => {
+      const item = text.closest(".user-message")!;
+      const node = item.closest<HTMLDivElement>(".message-scroll")!;
+      node.scrollTop += item.getBoundingClientRect().top - node.getBoundingClientRect().top - 22;
+    });
+    await expect(jump).toBeVisible();
+    const offset = () => marker.evaluate(text => {
+      const item = text.closest(".user-message")!;
+      return item.getBoundingClientRect().top - item.closest(".message-scroll")!.getBoundingClientRect().top;
+    });
+    const displacement = async () => Math.abs(await offset() - 22);
+    await expect.poll(displacement).toBeLessThan(2);
+    await page.setViewportSize(landscape);
+    await expect.poll(displacement).toBeLessThan(2);
+    await expect(jump).toBeVisible();
+    await page.setViewportSize(portrait);
+    await expect.poll(displacement).toBeLessThan(2);
+
+    const button = (await jump.boundingBox())!;
+    const pane = (await messages.boundingBox())!;
+    expect(button.y).toBeGreaterThan(pane.y);
+    expect(button.y + button.height).toBeLessThanOrEqual(pane.y + pane.height);
+    await jump.tap();
+    await expect.poll(gap).toBeLessThan(3);
+    await expect(jump).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});
+
 test("Fast toggles the requested speed inside one mobile model row", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 320, height: 700 }, isMobile: true, hasTouch: true });
   try {
