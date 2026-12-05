@@ -249,7 +249,8 @@ func (w *WebChat) history(ctx context.Context, c *webConnection, p webParams) (a
 					if queueErr != nil {
 						return nil, queueErr
 					}
-					return map[string]any{"thread": draft, "turns": []WebTurn{}, "queue": q, "queuePause": queuePause, "pending": []webPendingRequest{}, "webOnly": true}, nil
+					return map[string]any{"thread": draft, "turns": []WebTurn{}, "queue": q, "queuePause": queuePause,
+						"queueOnlyPaused": strings.HasPrefix(queuePause, queueOnlyPausePrefix), "pending": []webPendingRequest{}, "webOnly": true}, nil
 				}
 			}
 		}
@@ -331,6 +332,7 @@ func (w *WebChat) history(ctx context.Context, c *webConnection, p webParams) (a
 	if w.webOnly {
 		result["webOnly"], result["executionAccount"] = true, executionAccount
 		result["queuePause"] = queuePause
+		result["queueOnlyPaused"] = strings.HasPrefix(queuePause, queueOnlyPausePrefix)
 		result["guiHandoffAvailable"] = w.guiRelayThread(p.Thread) != "" && !entry.Archived && entry.RolloutPath != ""
 	}
 	if w.webOnly && p.Cursor == "" {

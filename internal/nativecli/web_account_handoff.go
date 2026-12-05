@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -139,7 +140,7 @@ func (w *WebChat) sendWebOnly(ctx context.Context, target *webConnection, r Requ
 	}
 	if paused, err := w.readQueuePause(p.Thread); err != nil {
 		return nil, err
-	} else if paused != "" {
+	} else if paused != "" && !strings.HasPrefix(paused, queueOnlyPausePrefix) {
 		// Starting a regular turn would also release a native queue when it
 		// finishes. Preserve those older submissions until explicit resume.
 		queue, err := readWebQueue(ctx, target.client, p.Thread)

@@ -406,20 +406,35 @@ button:hover { background: var(--hover); }
 .goal-details { position: absolute; top: calc(100% + 4px); left: 0; right: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); box-shadow: 0 6px 26px #17241e20; max-height: 30vh; overflow: auto; }
 .goal-details p { font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .goal-details small { color: var(--muted); }
-.queue-preview { margin-bottom: 6px; padding: 0; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
-.queue-paused { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px;
-  padding: 5px 9px; border: 1px solid var(--field-line); border-radius: 8px; background: var(--panel); font-size: 12px; }
-.queue-paused button { padding: 4px 8px; font-size: inherit; }
-.queue-preview summary { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 6px 10px; list-style: none; }
+.queue-preview { position: relative; margin-bottom: 6px; padding: 0; border: 1px solid var(--line); border-radius: 11px; background: var(--surface); }
+.queue-preview summary { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 5px 10px; list-style: none; }
+.queue-preview[open][data-toggle="true"] summary { padding-inline-end: 46px; }
 .queue-preview summary::before { content: "›"; color: var(--accent); font-size: 17px; }
 .queue-preview[open] summary::before { transform: rotate(90deg); }
 .queue-preview summary strong { flex: none; color: var(--accent); }
 .queue-preview[open] .queue-next { visibility: hidden; }
+.queue-pause-status { flex: none; color: var(--muted); }
+.queue-toggle {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 8px;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  color: var(--accent);
+}
+.queue-preview:not([open]) .queue-toggle { display: none; }
 .queue-entries { margin: 0; padding: 0 8px 8px; }
-.queue-entry { background: var(--panel); border: 1px solid var(--line); }
+.queue-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); }
+.queue-entry .queue-actions { flex-wrap: nowrap; }
+.queue-entry .queue-actions button { white-space: nowrap; padding: 3px 7px; }
 .queue-preview .queue-entry p { background: transparent; }
 .queue-entry-meta { display: flex; gap: 5px; flex-wrap: wrap; align-items: baseline; margin-bottom: 6px; }
 .queue-entry-meta span, .queue-entry-meta small { padding: 1px 5px; border-radius: 5px; background: var(--surface); }
+.queue-entry-meta small { max-width: 100%; overflow-wrap: anywhere; }
 .queue-entry-meta span { color: var(--accent); }
 .composer-actions { flex-wrap: wrap; justify-content: flex-end; }
 .composer-uploads { display: flex; flex-wrap: wrap; gap: 5px; margin: 0 0 4px; padding: 0; list-style: none; }

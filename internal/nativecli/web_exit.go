@@ -3,6 +3,7 @@ package nativecli
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/codeasy-digix/codexm/internal/catalog"
@@ -181,7 +182,7 @@ func (w *WebChat) finishGUIExit(ctx context.Context, c *webConnection, thread, o
 	// A handoff pause may be cleared by the next handoff. Once the relay
 	// attempts an exit, the saved queue must wait for an explicit resume.
 	pause, err := w.readQueuePause(thread)
-	if err == nil && pause == guiHandoffPause(operation) {
+	if err == nil && (pause == guiHandoffPause(operation) || strings.HasPrefix(pause, queueOnlyPausePrefix)) {
 		queue, readErr := w.readOwnedQueue(thread)
 		if receipt.State == "released" && receipt.ObservedTurn == "" && readErr == nil && nextWebQueuedInput(queue) < 0 {
 			err = w.finishGUITransferQueue(thread, operation, nil)

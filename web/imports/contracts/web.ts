@@ -20,6 +20,7 @@ export const bridgeContract = {
     { name: "web.resume", mutation: true, model: true },
     { name: "web.queueUpdate", mutation: true, model: false },
     { name: "web.queueCancel", mutation: true, model: false },
+    { name: "web.queuePause", mutation: true, model: false },
     { name: "web.queueResume", mutation: true, model: true },
     { name: "web.pin", mutation: true, model: false },
     { name: "web.move", mutation: true, model: false },
@@ -77,6 +78,7 @@ export type QueuedInput = {
   id: string;
   input: Array<{ type: string; text?: string; text_elements?: unknown[] }>;
   account?: string;
+  owned?: boolean;
   gui?: boolean;
   state?: "pending" | "sending" | "running" | "blocked" | "held";
   detail?: string;
@@ -91,6 +93,7 @@ export type ChatHistory = ChatHistoryPage & {
   thread: ChatThread;
   queue: QueuedInput[];
   queuePause?: string;
+  queueOnlyPaused?: boolean;
   pending: PendingRequest[];
   relayedInputs?: RelayedInput[] | null;
   delivery?: { state: "ready" | "waiting" | "idle" | "unavailable" | "relay"; turnId?: string; gui?: boolean } | null;

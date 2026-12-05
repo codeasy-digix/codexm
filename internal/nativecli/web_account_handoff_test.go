@@ -153,6 +153,55 @@ func TestWebOnlyOfficialQueueSurvivesBridgeRestart(t *testing.T) {
 	assertFixtureModelLogin(t, f, "DURABLE_BETA_INPUT", "beta")
 }
 
+func TestWebQueuePauseLetsCurrentTurnFinish(t *testing.T) {
+	f := webOnlyFixture(t)
+	w := NewWebChat(f.ctx, f.c)
+	defer w.Close()
+	call := webTestCall(t, w, f.ctx)
+	created, err := call("web.create", map[string]any{"account": "alpha", "cwd": f.cmd.Dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created["thread"].(map[string]any)["id"].(string)
+	const running, waiting = "GUI_FIXTURE_ACTIVE_PAUSE_ONLY_QUEUE", "WAIT_FOR_QUEUE_BUTTON"
+	started, err := call("web.send", map[string]any{"thread_id": id, "account": "alpha", "mode": "immediate", "text": running})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := started["turn_id"].(string)
+	assertFixtureModelLogin(t, f, running, "alpha")
+	queued, err := call("web.send", map[string]any{"thread_id": id, "account": "alpha", "mode": "queue", "text": waiting})
+	if err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]any{"thread_id": id, "account": "alpha"}
+	paused, err := call("web.queuePause", params)
+	if err != nil || paused["queue_paused"] != true {
+		t.Fatal("queue did not pause", err)
+	}
+	f.once.Do(func() { close(f.release) })
+	waitWebNativeTurn(t, f, w.connections["alpha"], id, turn, "completed")
+	if err := w.advanceOwnedQueue(f.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	q, err := w.readOwnedQueue(id)
+	if err != nil || len(q) != 1 || q[0].ID != queued["queued_id"] || q[0].State != "pending" {
+		t.Fatal("paused input should still be pending after the active turn finishes", q, err)
+	}
+	history, err := call("web.history", params)
+	if err != nil || history["queueOnlyPaused"] != true || history["queuePause"] == "" {
+		t.Fatal("the queue-only pause was not visible", err)
+	}
+	params["queue_pause"] = history["queuePause"]
+	if _, err := call("web.queueResume", params); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.advanceOwnedQueue(f.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	assertFixtureModelLogin(t, f, waiting, "alpha")
+}
+
 func TestWebQueueRetainsInputIfContinuationStops(t *testing.T) {
 	f := webOnlyFixture(t)
 	w := NewWebChat(f.ctx, f.c)

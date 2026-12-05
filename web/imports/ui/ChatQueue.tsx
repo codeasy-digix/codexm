@@ -26,11 +26,12 @@ function readRecalledDraft(key: string): RecalledDraft | undefined {
   } catch { /* Storage may be disabled. The current editor still works. */ }
 }
 
-export function ChatQueue({ thread, account, items, pause, busy, sendDisabled, onChanged, onRequeue }:{
+export function ChatQueue({ thread, account, items, pause, queueOnlyPaused, busy, sendDisabled, onChanged, onRequeue }:{
   thread: string;
   account: string;
   items: QueuedInput[];
   pause?: string;
+  queueOnlyPaused?: boolean;
   busy: boolean;
   sendDisabled: boolean;
   onChanged: () => void;
@@ -48,6 +49,8 @@ export function ChatQueue({ thread, account, items, pause, busy, sendDisabled, o
   const head = items.find(item => item.state !== "held");
   const next = !head?.continuation && (!head?.state || head.state === "pending") ? head : undefined;
   const waitingCount = items.filter(item => !item.continuation).length;
+  const canToggle = pause ? !!head || queueOnlyPaused : items.some(item => item.owned && item.state !== "held");
+  const toggleLabel = pause ? "대기열 재개" : "대기열 일시정지";
   const queued = draft?.kind === "editing" ? items.find(item => item.id === draft.id) : undefined;
   const changed = draft?.kind === "editing" && (!queued || editableText(queued) !== draft.original);
 
@@ -120,19 +123,19 @@ export function ChatQueue({ thread, account, items, pause, busy, sendDisabled, o
     }
   }
 
-  async function resume() {
-    if (!pause || locked || inFlight.current) return;
+  async function togglePause() {
+    if (!canToggle || locked || inFlight.current) return;
     inFlight.current = true;
     setPending(true);
     setError("");
     setNotice("");
     try {
-      const result = await call<{ queue_resumed?: boolean }>("web.queueResume", {
-        thread_id: thread, account, queue_pause: pause,
-      }, crypto.randomUUID());
-      if (!result.queue_resumed) {
+      const result = await call<{ queue_resumed?: boolean; queue_paused?: boolean }>(
+        pause ? "web.queueResume" : "web.queuePause",
+        { thread_id: thread, account, ...(pause ? { queue_pause: pause } : {}) }, crypto.randomUUID());
+      if (!(pause ? result.queue_resumed : result.queue_paused)) {
         setUncertain(true);
-        setError("대기열 재개 결과를 확인할 수 없습니다.");
+        setError(`${toggleLabel} 결과를 확인할 수 없습니다.`);
       }
     } catch (reason) {
       const message = (reason as Error).message;
@@ -146,41 +149,49 @@ export function ChatQueue({ thread, account, items, pause, busy, sendDisabled, o
   }
 
   return <>
-    {pause && head && <div className="queue-paused"><span role="status">대기열 일시 중지</span>
-      <button type="button" disabled={locked} onClick={() => void resume()}>대기열 재개</button></div>}
-    {items.length > 0 && <details className="queue-preview">
-      <summary><strong>{waitingCount ? `대기 중인 입력 ${waitingCount}개` : "이전 작업 이어가기"}</strong>
+    {(items.length > 0 || queueOnlyPaused) && <details className="queue-preview" data-toggle={!!canToggle}>
+      <summary><strong>{waitingCount || !items.length ? `대기 중인 입력 ${waitingCount}개` : "이전 작업 이어가기"}</strong>
+        {pause && <span className="queue-pause-status">일시정지</span>}
         {next
           ? <span className="queue-next" title={inputText(next.input)}>{inputText(next.input)}</span>
-          : <span className="queue-next">{head?.state === "running" && !head.detail ? "이전 작업 진행 중" : head?.state === "pending" ? "이전 작업 시작 대기" : head?.state === "sending" ? "전송 결과 확인 필요" : "실행 보류"}</span>}
+          : items.length > 0 && <span className="queue-next">{head?.state === "running" && !head.detail ? "이전 작업 진행 중" : head?.state === "pending" ? "이전 작업 시작 대기" : head?.state === "sending" ? "전송 결과 확인 필요" : "실행 보류"}</span>}
       </summary>
-      <ul className="queue-entries">
+      {canToggle && <button className="queue-toggle" type="button" aria-label={toggleLabel} title={toggleLabel}
+        disabled={locked} onClick={() => void togglePause()}>
+        <svg viewBox="0 0 16 16" width="15" height="15" fill="currentColor" aria-hidden="true">
+          {pause ? <path d="M5 3 13 8 5 13Z" /> : <path d="M4 3h2.5v10H4zM9.5 3H12v10H9.5z" />}
+        </svg>
+      </button>}
+      {items.length > 0 && <ul className="queue-entries">
         {items.map(item => {
           const original = editableText(item);
           const selected = draft?.kind === "editing" && draft.id === item.id;
           const canRemove = !item.continuation || (item.state !== "pending" && (item.state !== "running" || !!item.detail));
           return <li key={item.id} className="queue-entry">
-            <div className="queue-entry-meta">
-              <span>{item.state === "running" ? item.detail ? "실행 보류" : "진행 중" : item.state === "sending" ? "전송 결과 확인 필요" : item.state === "blocked" || item.state === "held" ? "실행 보류" : !pause && item.id === next?.id ? "다음 입력" : "대기 중"}</span>
-              {item.gui ? <small>GUI 계정</small> : item.account && <small>{item.account === "default" ? "기본 계정" : item.account}</small>}
-              {item.goal && <small>/goal</small>}
-              {item.plan && <small>/plan</small>}
-              {item.skills?.map(skill => <small key={skill.id}>{skill.name}</small>)}
-              {item.uploads?.map(file => <small key={file.id}>{file.name}</small>)}
+            <div className="queue-entry-content">
+              <div className="queue-entry-meta">
+                <span>{item.state === "running" ? item.detail ? "실행 보류" : "진행 중" : item.state === "sending" ? "전송 결과 확인 필요" : item.state === "blocked" || item.state === "held" ? "실행 보류" : !pause && item.id === next?.id ? "다음 입력" : "대기 중"}</span>
+                {item.gui ? <small>GUI 계정</small> : item.account && <small>{item.account === "default" ? "기본 계정" : item.account}</small>}
+                {item.goal && <small>/goal</small>}
+                {item.plan && <small>/plan</small>}
+                {item.skills?.map(skill => <small key={skill.id}>{skill.name}</small>)}
+                {item.uploads?.map(file => <small key={file.id}>{file.name}</small>)}
+              </div>
+              <p>{item.continuation ? "이전 작업 이어가기" : inputText(item.input)}</p>
+              {item.detail && <small className="muted">{item.detail}</small>}
             </div>
-            <p>{item.continuation ? "이전 작업 이어가기" : inputText(item.input)}</p>
-            {item.detail && <small className="muted">{item.detail}</small>}
             {original !== undefined && canRemove && <div className="queue-actions">
               {!item.continuation && <button type="button" disabled={locked || !!draft || item.state === "sending"} onClick={() => {
                 setError("");setNotice("");
                 keep({ kind: "editing", id: item.id, original, text: original });
               }}>수정</button>}
               <button type="button" disabled={locked || (!!draft && (!selected || changed))}
-                onClick={() => void changeQueue(item.id, original)}>대기 취소</button>
+                title={item.continuation ? "대기열에서 삭제" : "대기열에서 삭제하고 초안으로 돌리기"}
+                onClick={() => void changeQueue(item.id, original)}>삭제</button>
             </div>}
           </li>;
         })}
-      </ul>
+      </ul>}
     </details>}
     {draft && <section className="queue-editor">
       <label htmlFor={editorID}>{draft.kind === "editing" ? "대기 메시지 수정" : draft.unconfirmed ? "보관된 입력 초안" : "큐에서 뺀 메시지"}</label>

@@ -3,6 +3,7 @@ package nativecli
 import (
 	"context"
 	"errors"
+	"strings"
 )
 
 // A stopped turn can be continued on its original chat with one new official
@@ -12,7 +13,7 @@ func (w *WebChat) resumeStoppedTurn(ctx context.Context, target *webConnection, 
 	if err != nil {
 		return nil, err
 	}
-	if !w.webOnly || p.Turn == "" || paused == "" || p.QueuePause != paused {
+	if !w.webOnly || p.Turn == "" || paused == "" || p.QueuePause != paused || strings.HasPrefix(paused, queueOnlyPausePrefix) {
 		return nil, errors.New("중지 상태가 바뀌었습니다. 현재 채팅을 다시 확인해 주세요.")
 	}
 	owner, err := w.acquireWebChat(ctx, target, p.Thread, webAcquire{prepare: true})

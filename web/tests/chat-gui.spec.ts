@@ -471,7 +471,7 @@ test("a pending Codex message can be edited, recalled and requeued with its new 
   const editedMessage = queue.locator(".queue-entry").filter({ hasText: edited });
   await expect(editedMessage).toBeVisible();
   await input.fill("별도로 작성 중인 입력");
-  await editedMessage.getByRole("button", { name: "대기 취소", exact: true }).click();
+  await editedMessage.getByRole("button", { name: "삭제", exact: true }).click();
   const recalled = page.getByLabel("큐에서 뺀 메시지", { exact: true });
   await expect(recalled).toHaveValue(edited);
   await expect(input).toHaveValue("별도로 작성 중인 입력");
@@ -516,7 +516,7 @@ test("an unconfirmed requeue preserves the draft across reload without resending
   }, { thread: fixture().thread, original });
   await page.getByRole("link", { name: /긴 이력 페이지 테스트/ }).click();
   await page.locator(".queue-preview summary").click();
-  await page.getByRole("button", { name: "대기 취소", exact: true }).click();
+  await page.locator(".queue-preview").getByRole("button", { name: "삭제", exact: true }).click();
   await expect(page.getByLabel("큐에서 뺀 메시지", { exact: true })).toHaveValue(original);
   const requeue = page.getByRole("button", { name: "다시 큐에 추가", exact: true });
   await requeue.click();

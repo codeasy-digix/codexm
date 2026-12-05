@@ -29,6 +29,7 @@ type Props = {
   modelsFailed: boolean;
   selection: TurnSelection;
   onCommand: (command: ChatCommand) => void;
+  onQueueChanged: () => void;
   onSent: (id?: string) => void;
 };
 
@@ -36,7 +37,7 @@ type SendMode = "immediate" | "relay" | "queue";
 type Handoff = { mode: "relay" | "immediate"; turn?: string };
 
 export function Composer({ admin, chat, online, account, accountAvailable, webOnly, history, liveTurn, observedTurn, models,
-  modelsLoading, modelsFailed, selection, onCommand, onSent, pendingAccountChange, switchAccount, suggestion }: Props) {
+  modelsLoading, modelsFailed, selection, onCommand, onQueueChanged, onSent, pendingAccountChange, switchAccount, suggestion }: Props) {
   const queueModifier = queueModifierForPlatform(navigator.platform);
   const queueShortcut = queueModifier === "Meta" ? "⌘Enter" : "Ctrl+Enter";
   const [draft, setDraft] = useState(() => readPromptDraft(chat.id));
@@ -88,7 +89,7 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
   const draining = !!history?.loginDraining;
   const queue = history?.queue || [];
   const canResumeGoal = history?.goal?.status === "paused";
-  const stoppedTurn = history?.queuePause && !active && !external && !starting &&
+  const stoppedTurn = history?.queuePause && !history.queueOnlyPaused && !active && !external && !starting &&
     (!history.goal || history.goal.status === "complete" || canResumeGoal) &&
     lastSavedTurn?.status === "interrupted" ? lastSavedTurn.id : undefined;
   const hasInput = !!draft.text.trim() || !!draft.uploads?.length;
@@ -346,9 +347,9 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
   }
 
   return <div className="composer-wrap">
-    <ChatQueue thread={chat.id} account={account} items={queue} pause={history?.queuePause}
+    <ChatQueue thread={chat.id} account={account} items={queue} pause={history?.queuePause} queueOnlyPaused={history?.queueOnlyPaused}
       busy={busy || !online} sendDisabled={uncertain}
-      onChanged={onSent} onRequeue={input => send("queue", input)} />
+      onChanged={onQueueChanged} onRequeue={input => send("queue", input)} />
     {guiOwned && <p className="owner-note">{canRelayHere
       ? (switchAccount ? "GUI 중계는 데스크톱 계정으로 전달합니다. 선택한 계정은 큐에 추가할 때 사용합니다." : "GUI 중계는 데스크톱의 계정과 모델로 전달합니다.")
       : "데스크톱이 이 채팅을 열고 있습니다. 큐에 입력을 추가할 수 있습니다."}</p>}

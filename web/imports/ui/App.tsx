@@ -513,6 +513,7 @@ export function App() {
         modelsFailed={!!modelState.error}
         selection={selection}
         onCommand={command => openDialog({ kind: "command", chat, command, account })}
+        onQueueChanged={() => void chatState.refresh()}
         onSent={id => {
           toLatest(chat.id);
           if (id && id !== chat.id) {

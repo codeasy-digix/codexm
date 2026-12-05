@@ -28,7 +28,7 @@ var WebMethods = []Method{
 	{"web.create", true, false}, {"web.send", true, true}, {"web.interrupt", true, false}, {"web.exit", true, false},
 	{"web.resume", true, true},
 	{"web.queueUpdate", true, false}, {"web.queueCancel", true, false},
-	{"web.queueResume", true, true},
+	{"web.queuePause", true, false}, {"web.queueResume", true, true},
 	{"web.pin", true, false}, {"web.move", true, false}, {"web.archive", true, false},
 	{"web.delete", true, false}, {"web.projectCreate", true, false},
 	{"web.pending", false, false}, {"web.respond", true, false},
@@ -361,6 +361,8 @@ func (w *WebChat) dispatch(ctx context.Context, r Request, p webParams) (any, er
 		return true, w.dispatchQueued(ctx)
 	case "web.exit":
 		return w.exitWebThread(ctx, r, p)
+	case "web.queuePause":
+		return w.pauseWebQueue(ctx, p.Thread, r.Operation)
 	}
 	member := p.Principal != "" && p.Principal != webPrimaryUser
 	if p.Thread != "" {

@@ -2,8 +2,10 @@ package nativecli
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -39,6 +41,7 @@ type webQueuedInput struct {
 }
 
 const webQueueID = "web-"
+const queueOnlyPausePrefix = "queue-only:"
 
 func (w *WebChat) queuePath(id string) string {
 	return filepath.Join(w.c.StateDir(), "web-chat", "queue", id+".json")
@@ -100,6 +103,43 @@ func (w *WebChat) readQueuePause(id string) (string, error) {
 	return string(b), nil
 }
 
+func (w *WebChat) pauseWebQueue(ctx context.Context, id, operation string) (any, error) {
+	if !w.webOnly {
+		return nil, errors.New("CodexM에서 관리하는 대기열만 일시정지할 수 있습니다.")
+	}
+	unlock, err := lockChatMutation(ctx, w.c, id)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	if w.guiTransferActive(id) {
+		return nil, errWebGUITransferPending
+	}
+	paused, err := w.readQueuePause(id)
+	if err != nil {
+		return nil, err
+	}
+	if paused != "" {
+		return nil, errWebQueuePauseChanged
+	}
+	q, err := w.readOwnedQueue(id)
+	if err != nil {
+		return nil, err
+	}
+	if nextWebQueuedInput(q) < 0 {
+		return nil, errWebQueueGone
+	}
+	// This barrier shares the dispatcher lock and survives a restart. It
+	// does not interrupt the current turn or change the native Codex queue.
+	marker := fmt.Sprintf("%s%x", queueOnlyPausePrefix, sha256.Sum256([]byte(operation)))
+	if err := config.AtomicWrite(w.queuePausePath(id), []byte(marker), 0600); err != nil {
+		return nil, err
+	}
+	return map[string]any{"thread_id": id, "queue_paused": true}, nil
+}
+
+var errWebQueuePauseChanged = errors.New("대기열 상태가 바뀌었습니다. 갱신된 내용을 확인해 주세요.")
+
 // The caller holds the chat mutation lock. A stale browser must not undo a
 // newer Stop request. Native-only queues retain their original saved inputs.
 func (w *WebChat) resumeWebQueue(ctx context.Context, target *webConnection, p webParams) (any, error) {
@@ -108,13 +148,13 @@ func (w *WebChat) resumeWebQueue(ctx context.Context, target *webConnection, p w
 		return nil, err
 	}
 	if !w.webOnly || paused == "" || p.QueuePause != paused {
-		return nil, errors.New("대기열 상태가 바뀌었습니다. 갱신된 내용을 확인해 주세요.")
+		return nil, errWebQueuePauseChanged
 	}
 	q, err := w.readOwnedQueue(p.Thread)
 	if err != nil {
 		return nil, err
 	}
-	if nextWebQueuedInput(q) < 0 {
+	if !strings.HasPrefix(paused, queueOnlyPausePrefix) && nextWebQueuedInput(q) < 0 {
 		if err := w.resumeNativeQueue(ctx, target, p.Thread); err != nil {
 			return nil, err
 		}
@@ -685,7 +725,7 @@ func (w *WebChat) ownedQueueDisplay(id string) ([]json.RawMessage, error) {
 	for _, input := range q {
 		b, err := json.Marshal(map[string]any{"id": input.ID, "input": cr.TextInput(input.Text), "account": input.Account,
 			"state": input.State, "detail": input.Detail, "skills": input.Skills, "uploads": input.Uploads,
-			"goal": input.Goal, "plan": input.Plan, "gui": input.GUIWriter != nil, "continuation": input.ResumeFrom != ""})
+			"goal": input.Goal, "plan": input.Plan, "gui": input.GUIWriter != nil, "continuation": input.ResumeFrom != "", "owned": true})
 		if err != nil {
 			return nil, err
 		}
