@@ -75,8 +75,9 @@ test("chat docks retain independent authenticated shells across navigation and c
   });
   expect((await fetch(endpoint, { method: "POST", headers: { Origin: origin!, "Content-Type": "application/json" }, body: "{}" })).status).toBe(401);
   expect(await assertRefused(origin!)).toBe(401);
+  // The web access check rejects an unrecognized chat before a terminal ticket is issued.
   expect(await page.evaluate(() => fetch("/auth/terminal-ticket", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ thread: "../untrusted-directory" }) }).then(response => response.status))).toBe(400);
+    body: JSON.stringify({ thread: "../untrusted-directory" }) }).then(response => response.status))).toBe(404);
 
   const streams: Array<{ output: string; authFrame?: string }> = [];
   page.on("websocket", socket => {

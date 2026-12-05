@@ -132,6 +132,7 @@ button:hover { background: var(--hover); }
   .composer textarea { height: 58px; min-height: 58px; }
 }
 .turn-details, .markdown blockquote { border-color: var(--line); }
+.turn-details { margin-bottom: 12px; }
 .markdown pre, .tool-item pre, .approval pre, .markdown :not(pre) > code { background: var(--surface); }
 .tool-item-body { display: grid; gap: 8px; min-width: 0; padding: 0 12px 10px; }
 .tool-item-body p { margin: 0; }

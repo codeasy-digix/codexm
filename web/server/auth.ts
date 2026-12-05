@@ -91,6 +91,9 @@ export class LocalAuth {
     if (!this.validSession(row)) throw new LoginError("로그인이 필요합니다.");
     return row!.owner;
   }
+  historyScope(session: string) {
+    return digest("codexm-history\0" + this.notificationOwner(session));
+  }
   private validSession(session: Session | undefined) {
     return !!session && session.expires > this.now() && (session.credential || "") === this.credential(session.principal);
   }

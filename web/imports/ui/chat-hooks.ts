@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, connectionAvailable, method } from "../../client/data";
 import { mergeTurns, workingActivity, type ChatActivitySnapshot, type ChatHistory, type ChatHistoryPage, type ChatHistoryUpdate, type Catalog, type ChatModel, type ChatThread } from "../contracts/web";
+import { forgetBrowserHistory, readBrowserHistory, saveBrowserHistory } from "./browser-history";
 import { RecentHistory, transcriptBasis, updateTranscript, type Transcript } from "./recent-history";
 
 export function useChatActivity(enabled: boolean, thread: string, account: string) {
@@ -139,12 +140,14 @@ function cachedPage(thread: string, cursor?: string) {
 
 type HistoryView = { key: string; page?: Transcript; metadata: ChatHistoryUpdate; checkingCache: boolean; refreshing: boolean; older: boolean };
 
-export function useChatHistory(ready: boolean, chat: ChatThread | null, account: string, online: boolean, principal: string) {
+export function useChatHistory(ready: boolean, chat: ChatThread | null, account: string, online: boolean,
+  principal: string, historyScope: string) {
   const thread = chat?.id ?? "";
-  const key = ready && thread ? `${principal}:${thread}:${account}` : "";
+  const key = ready && thread ? `${principal}:${historyScope}:${thread}:${account}` : "";
   // Speculative pages cannot evict the conversations and older pages the
   // user has already read. Both stores are scoped to the logged-in web user.
-  const cache = useMemo(() => ({ viewed: new RecentHistory(), prefetched: new RecentHistory(12, 4 * 1024 * 1024) }), [principal]);
+  const cache = useMemo(() => ({ viewed: new RecentHistory(), prefetched: new RecentHistory(12, 4 * 1024 * 1024) }),
+    [principal, historyScope]);
   const scope = useRef(cache);
   scope.current = cache;
   const [current, setCurrent] = useState<{ key: string; history: ChatHistory }>();
@@ -157,11 +160,16 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
   const cached = useCallback((id: string) => cache.prefetched.peek(id) ?? cache.viewed.peek(id), [cache]);
 
   const publish = useCallback((run: HistoryView, id: string, page: Transcript) => {
+    const previous = run.page;
     run.page = page;
-    cache.viewed.retain(id, page);
+    const bytes = cache.viewed.retain(id, page);
     cache.prefetched.forget(id);
     setCurrent({ key: run.key, history: { ...run.metadata, ...page } });
-  }, [cache]);
+    if (previous?.turns !== page.turns || previous?.relayedInputs !== page.relayedInputs ||
+      previous?.nextCursor !== page.nextCursor || previous?.sync?.revision !== page.sync?.revision) {
+      void saveBrowserHistory(historyScope, id, page, bytes);
+    }
+  }, [cache, historyScope]);
 
   const prefetch = useCallback(async (chat: ChatThread) => {
     const previous = cached(chat.id);
@@ -202,11 +210,20 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
       publish(run, thread, page);
       setError("");
     } catch (reason) {
-      if (view.current === run && connectionAvailable()) setError((reason as Error).message);
+      if (view.current === run && connectionAvailable()) {
+        if ((reason as { error?: string }).error === "chat_not_found") {
+          run.page = undefined;
+          cache.viewed.forget(thread);
+          cache.prefetched.forget(thread);
+          void forgetBrowserHistory(historyScope, thread);
+          setCurrent(undefined);
+        }
+        setError((reason as Error).message);
+      }
     } finally {
       run.refreshing = false;
     }
-  }, [key, thread, account, publish]);
+  }, [key, thread, account, cache, historyScope, publish]);
 
   useEffect(() => {
     setCurrent(undefined);
@@ -223,14 +240,22 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
     if (run.page) {
       publish(run, thread, run.page);
       void refresh();
-    } else if (connectionAvailable()) {
+    } else {
       run.checkingCache = true;
-      void cachedPage(thread).then(page => {
-        if (view.current !== run) return;
-        run.checkingCache = false;
-        if (page && !run.page) publish(run, thread, page);
-        void refresh();
-      });
+      void (async () => {
+        try {
+          const local = await readBrowserHistory(historyScope, thread);
+          if (view.current !== run) return;
+          if (local && !run.page) publish(run, thread, local);
+          if (!run.page && connectionAvailable()) {
+            const page = await cachedPage(thread);
+            if (view.current === run && page && !run.page) publish(run, thread, page);
+          }
+        } finally {
+          run.checkingCache = false;
+          if (view.current === run) void refresh();
+        }
+      })();
     }
     const visible = () => { if (document.visibilityState === "visible") void refresh(); };
     const timer = setInterval(visible, 2500);
@@ -240,7 +265,7 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
       clearInterval(timer);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [ready, key, thread, cache, cached, publish, refresh]);
+  }, [ready, key, thread, cache, cached, historyScope, publish, refresh]);
   useEffect(() => { if (online) void refresh(); }, [online, refresh]);
 
   const loadOlder = useCallback(async () => {
@@ -267,6 +292,7 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
   function forget(id: string) {
     cache.viewed.forget(id);
     cache.prefetched.forget(id);
+    void forgetBrowserHistory(historyScope, id);
     if (view.current?.metadata.thread.id === id) view.current = null;
   }
   const warm = key ? cached(thread) : undefined;

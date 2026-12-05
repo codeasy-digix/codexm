@@ -1,9 +1,9 @@
-import React, { memo, useMemo, useState } from "react";
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import type { Link, Parent, Root, RootContent, Text } from "mdast";
 import remarkGfm from "remark-gfm";
-import { call } from "../../client/data";
-import { artifactURL, type ChatArtifact, type ChatTurn, type RelayedInput } from "../contracts/web";
+import { call, connectionAvailable } from "../../client/data";
+import { artifactURL, type ChatArtifact, type ChatItem, type ChatTurn, type RelayedInput } from "../contracts/web";
 import { FileLink } from "./ChatFiles";
 import { ChatWorkItem, type WorkItemEntry } from "./ChatWorkItem";
 
@@ -23,24 +23,80 @@ export function inputText(content?: Array<{type: string; text?: string}>) {
     ["audio", "localAudio", "file", "localFile", "video", "localVideo"].includes(part.type) ? "[파일 첨부]" : "")).filter(Boolean).join("\n");
 }
 
-function TurnDetails({thread,turn,account,external,current}:{thread:string;turn:ChatTurn;account:string;external?:boolean;current:boolean}) {
-  const [entries,setEntries]=useState<WorkItemEntry[]>([]),[cursor,setCursor]=useState<string|null>(),[started,setStarted]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState("");
-  async function load(next?:string|null) {
-    if (loading) return;setLoading(true);setError("");
-    try {const page=await call<{data:WorkItemEntry[];nextCursor?:string|null}>("web.items",{thread_id:thread,turn_id:turn.id,account,...(next?{cursor:next}:{})});setEntries(old=>next?[...old,...page.data]:page.data);setCursor(page.nextCursor);setStarted(true);}
-    catch(e){setError((e as Error).message);}finally{setLoading(false);}
+type WorkPage = { data: WorkItemEntry[]; nextCursor?: string | null; cursor?: string };
+
+function TurnDetails({ thread, turn, account, external, current }: {
+  thread: string; turn: ChatTurn; account: string; external?: boolean; current: boolean;
+}) {
+  const [pages, setPages] = useState<WorkPage[]>([]);
+  const [open, setOpen] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState("");
+  const pending = useRef<Promise<void> | null>(null);
+  const wasLive = useRef(false);
+  const active = current || turn.status === "inProgress";
+  const lastPage = pages.at(-1);
+  const loaded = !!lastPage;
+  const nextCursor = lastPage?.nextCursor;
+  const refreshCursor = nextCursor ?? lastPage?.cursor;
+  const load = useCallback((cursor?: string, quiet = false) => {
+    if (pending.current) return pending.current;
+    if (!quiet) { setLoading(true); setError(""); }
+    const request = call<WorkPage>("web.items", { thread_id: thread, turn_id: turn.id, account, ...(cursor ? { cursor } : {}) })
+      .then(page => {
+        setPages(previous => {
+          const updated = { ...page, cursor };
+          return previous.some(row => row.cursor === cursor)
+            ? previous.map(row => row.cursor === cursor ? updated : row) : [...previous, updated];
+        });
+        setError("");
+      }).catch(reason => { if (!quiet) setError((reason as Error).message); })
+      .finally(() => { pending.current = null; if (!quiet) setLoading(false); });
+    pending.current = request;
+    return request;
+  }, [thread, turn.id, account]);
+
+  async function loadMore() {
+    if (!nextCursor || loading) return;
+    setLoading(true);
+    await pending.current;
+    await load(nextCursor);
+    setLoading(false);
   }
+
+  useEffect(() => {
+    if (!open || !loaded) return;
+    let closed = false;
+    function refresh() {
+      if (!closed && !pending.current && document.visibilityState === "visible" && connectionAvailable()) void load(refreshCursor, true);
+    }
+    if (active) {
+      wasLive.current = true;
+      const timer = setInterval(refresh, 2500);
+      return () => { closed = true; clearInterval(timer); };
+    }
+    if (wasLive.current) {
+      wasLive.current = false;
+      void Promise.resolve(pending.current).then(refresh);
+    }
+    return () => { closed = true; };
+  }, [open, loaded, active, refreshCursor, load]);
+
+  const entries = [...new Map(pages.flatMap(page => page.data.map(entry => [entry.item.id, entry] as const))).values()];
   const displayed = new Set(turn.items.filter(item => item.type === "agentMessage" && item.text).map(item => item.id));
   const details = entries.filter(({item}) => item.type !== "userMessage" &&
     (item.type !== "reasoning" || (Array.isArray(item.summary) && item.summary.some(part => typeof part === "string" && part.trim()))) &&
     (item.type !== "agentMessage" || (item.phase === "commentary" && !displayed.has(item.id))));
-  return <details className="turn-details" onToggle={e=>{if(e.currentTarget.open&&!started&&!loading)void load();}}>
-    <summary>작업 과정 <span>{current||turn.status==="inProgress"?"진행 중":turn.status==="interrupted"?(external?"원래 창에서 상태 확인":"중단됨"):"보기"}</span></summary>
+  return <details className="turn-details" onToggle={event => {
+    if (event.target !== event.currentTarget) return;
+    const next = event.currentTarget.open;
+    setOpen(next);
+    if (next && !loaded) void load();
+  }}>
+    <summary>작업 과정 <span>{active ? "진행 중" : turn.status === "interrupted" ? (external ? "원래 창에서 상태 확인" : "중단됨") : "보기"}</span></summary>
     {error&&<p role="alert">{error}</p>}
-    {details.map((entry,i)=><ChatWorkItem key={`${entry.item.id}-${i}`} entry={entry} thread={thread} turn={turn.id} account={account}/>)}
-    {started&&!details.length&&!loading&&<p className="muted">별도 작업 과정이 없습니다.</p>}
+    {details.map(entry => <ChatWorkItem key={entry.item.id} entry={entry} thread={thread} turn={turn.id} account={account} />)}
+    {loaded&&!details.length&&!loading&&<p className="muted">별도 작업 과정이 없습니다.</p>}
     {loading&&<p role="status">작업 과정을 불러오는 중…</p>}
-    {cursor&&<button className="text-button" onClick={()=>void load(cursor)} disabled={loading}>과정 더 보기</button>}
+    {nextCursor && <button className="text-button" onClick={() => void loadMore()} disabled={loading}>과정 더 보기</button>}
   </details>;
 }
 
@@ -174,8 +230,29 @@ export function ChatMessages({thread,turns,account,external,liveTurnId,relayedIn
   return <div className="turns">{turns.map(turn => {
     const messages = turn.items.filter(item => item.type === "fileOutput" || item.type === "contextCompaction" ||
       item.type === "exitedReviewMode" || (item.type === "agentMessage" || item.type === "plan") && item.text);
-    const ordered = [...messages.filter(item => item.phase === "commentary"), ...messages.filter(item => item.phase !== "commentary")];
     const linked = new Set(Object.values(turn.fileRefs ?? {}));
+    const renderMessage = (item: ChatItem) => {
+      if (item.type === "contextCompaction") {
+        return <p className="muted" key={item.id}>{turn.status === "completed" ? "컨텍스트를 압축했습니다." :
+          turn.status === "inProgress" ? "컨텍스트를 압축하고 있습니다…" : "컨텍스트 압축 작업"}</p>;
+      }
+      if (item.type === "fileOutput") {
+        const ids = item.artifactIds ?? [];
+        const output = ids.filter(id => !linked.has(id)).flatMap(id => media.byID.get(id) ?? []);
+        if (ids.length && !output.length && ids.every(id => linked.has(id))) return null;
+        return <div className="file-output" key={item.id}>{output.length
+          ? output.map(file => <FileLink key={file.id} thread={thread} file={file} preview />)
+          : <small className="muted">첨부 파일 · 원본을 확인할 수 없습니다.</small>}</div>;
+      }
+      const label = item.type === "plan" ? "계획" : item.type === "exitedReviewMode" ? "리뷰 결과" : "";
+      const body = typeof item.review === "string" ? item.review : item.text || "";
+      if (!body) return null;
+      const classes = `${item.streaming ? "live-message" : "markdown"}${item.phase === "commentary" ? " commentary-message" : ""}`;
+      return <div className={classes} key={item.id}>
+        {label && <strong className="chat-command-result">{label}</strong>}
+        {item.streaming ? body : <MessageMarkdown body={body} media={media} />}
+      </div>;
+    };
     return <article className="turn" key={turn.id} data-turn-id={turn.id}>
       {turn.items.filter(item => item.type === "userMessage").map(item => {
         const attachments = new Map<number, React.ReactNode>();
@@ -198,30 +275,10 @@ export function ChatMessages({thread,turns,account,external,liveTurnId,relayedIn
       })}
       {relayedByTurn.get(turn.id)?.map(input=><UserMessage key={input.id} text={input.text}/>)}
       <div className="assistant-message">
-        {ordered.map(item => {
-          if (item.type === "contextCompaction") {
-            return <p className="muted" key={item.id}>{turn.status === "completed" ? "컨텍스트를 압축했습니다." :
-              turn.status === "inProgress" ? "컨텍스트를 압축하고 있습니다…" : "컨텍스트 압축 작업"}</p>;
-          }
-          if (item.type === "fileOutput") {
-            const ids = item.artifactIds ?? [];
-            const output = ids.filter(id => !linked.has(id)).flatMap(id => media.byID.get(id) ?? []);
-            if (ids.length && !output.length && ids.every(id => linked.has(id))) return null;
-            return <div className="file-output" key={item.id}>{output.length
-              ? output.map(file => <FileLink key={file.id} thread={thread} file={file} preview />)
-              : <small className="muted">첨부 파일 · 원본을 확인할 수 없습니다.</small>}</div>;
-          }
-          const label = item.type === "plan" ? "계획" : item.type === "exitedReviewMode" ? "리뷰 결과" : "";
-          const body = typeof item.review === "string" ? item.review : item.text || "";
-          if (!body) return null;
-          const classes = `${item.streaming ? "live-message" : "markdown"}${item.phase === "commentary" ? " commentary-message" : ""}`;
-          return <div className={classes} key={item.id}>
-            {label && <strong className="chat-command-result">{label}</strong>}
-            {item.streaming ? body : <MessageMarkdown body={body} media={media} />}
-          </div>;
-        })}
+        {messages.filter(item => item.phase === "commentary").map(renderMessage)}
+        <TurnDetails thread={thread} turn={turn} account={account} external={external} current={turn.id === liveTurnId} />
+        {messages.filter(item => item.phase !== "commentary").map(renderMessage)}
         {turn.error&&<p role="alert" className="inline-error">{turn.error.message}</p>}
-        <TurnDetails thread={thread} turn={turn} account={account} external={external} current={turn.id === liveTurnId}/>
       </div>
     </article>;
   })}{after.map(input=><UserMessage key={input.id} text={input.text}/>)}</div>;

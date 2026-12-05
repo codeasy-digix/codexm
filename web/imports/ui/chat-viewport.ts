@@ -111,15 +111,22 @@ export function useChatViewport(
     const node = scroll.current;
     if (!node || !chat || !loaded) return;
     const view = current.current;
-    const update = () => {
-      if (current.current !== view || !shouldAlignAfterResize(node, view)) return;
+    const update = (viewportResized: boolean) => {
+      if (current.current !== view || (!viewportResized && !shouldAlignAfterResize(node, view))) return;
       align(node, view);
       record(node, view, chat, false);
     };
-    const observer = new ResizeObserver(update);
+    // Rotation can clamp the scroll before the observer sees an intermediate
+    // pane size. Handle the viewport event even if the final pane size is unchanged.
+    const onResize = () => update(true);
+    const observer = new ResizeObserver(() => update(false));
     observer.observe(node);
     if (node.firstElementChild) observer.observe(node.firstElementChild);
-    return () => observer.disconnect();
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      observer.disconnect();
+    };
   }, [chat, loaded, record]);
 
   async function loadOlder() {

@@ -92,6 +92,54 @@ test("returning to the site restores the last chat and links and notifications t
   expect(await reopened.evaluate(key => localStorage.getItem(key), lastChatKey)).toBeNull();
 });
 
+test("reopening a browser tab restores locally saved older turns before its history response", async ({ context, page }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const address = url! + "/chat/" + config.thread;
+  await openFixture(page, address);
+  await expect(page.getByText("페이지 이력 26", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "이전 메시지 불러오기", exact: true }).click();
+  await expect(page.getByText("페이지 이력 17", { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(thread => new Promise<number>(resolve => {
+    const db = indexedDB.open("codexm-recent-history", 1);
+    db.onerror = () => resolve(0);
+    db.onsuccess = () => {
+      if (!db.result.objectStoreNames.contains("transcripts")) { db.result.close(); resolve(0); return; }
+      const rows = db.result.transaction("transcripts").objectStore("transcripts").getAll();
+      rows.onsuccess = () => {
+        resolve(rows.result.find(row => row.thread === thread && row.page.sync?.order?.length)?.page.turns.length ?? 0);
+        db.result.close();
+      };
+    };
+  }), config.thread)).toBeGreaterThan(8);
+  await page.close();
+
+  const reopened = await context.newPage();
+  let release: (() => void) | undefined;
+  let knownTurns = 0, serverCacheReads = 0;
+  await reopened.routeWebSocket(target => target.pathname.endsWith("/websocket"), socket => {
+    const server = socket.connectToServer();
+    socket.onMessage(message => {
+      const frame = JSON.parse(String(message));
+      const calls = Array.isArray(frame) ? frame.map(value => JSON.parse(value)) : [frame];
+      if (calls.some(item => item.method === "codexm.cachedHistory" && item.params?.[0]?.thread_id === config.thread)) serverCacheReads++;
+      const history = calls.find(item => item.method === "codexm.call" && item.params?.[0] === "web.history" &&
+        item.params[1]?.thread_id === config.thread && !item.params[1].cursor);
+      if (!release && history) {
+        knownTurns = history.params[1].history_basis?.turns?.length ?? 0;
+        release = () => server.send(message);
+      } else server.send(message);
+    });
+  });
+  await reopened.goto(address);
+  await expect(reopened.getByText("페이지 이력 17", { exact: true })).toBeVisible();
+  await expect(reopened.getByText("페이지 이력 26", { exact: true })).toBeVisible();
+  await expect.poll(() => knownTurns).toBeGreaterThan(0);
+  expect(serverCacheReads).toBe(0);
+  await expect(reopened.getByText("최근 대화를 불러오는 중…")).toHaveCount(0);
+  release!();
+  await reopened.close();
+});
+
 test("mobile notifications reveal the latest reply and retry an unresolved chat", async ({ browser }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -177,11 +225,12 @@ test("mobile rotation preserves the visible message and the jump button returns 
     await expect.poll(() => messages.evaluate(node => node.scrollTop)).toBeGreaterThan(200);
 
     const marker = page.getByText("페이지 이력 22", { exact: true });
-    await marker.evaluate(text => {
+    await marker.evaluate(text => new Promise<void>(resolve => {
       const item = text.closest(".user-message")!;
       const node = item.closest<HTMLDivElement>(".message-scroll")!;
+      node.addEventListener("scroll", () => requestAnimationFrame(() => resolve()), { once: true });
       node.scrollTop += item.getBoundingClientRect().top - node.getBoundingClientRect().top - 22;
-    });
+    }));
     await expect(jump).toBeVisible();
     const offset = () => marker.evaluate(text => {
       const item = text.closest(".user-message")!;
@@ -561,7 +610,10 @@ test("work details show commands, diffs, and tool results while loading long out
   await expect(page.locator(".turn")).toHaveCount(1);
   expect(await called("web.items")).toBe(0);
   const detail = page.locator(".turn-details");
+  const answer = page.locator(".turn-details ~ .markdown");
+  await expect(answer.getByRole("heading", { name: "작업을 확인했습니다" })).toBeVisible();
   await detail.locator(":scope > summary").click();
+  await expect(answer.getByRole("heading", { name: "작업을 확인했습니다" })).toBeVisible();
   const command = detail.locator(".tool-item").filter({ hasText: "printf" });
   await expect(command).toHaveCount(1);
   expect(await called("web.item")).toBe(0);
@@ -716,6 +768,26 @@ test("an account change only takes effect when a chat input is submitted", async
   await checkLocked(firstMessage, "전달 중…");
   await expect.poll(executionAccount).toBe("first-browser-login");
   await expect(page.getByRole("button", { name: "현재 턴 중지" })).toBeVisible();
+  const progress = page.locator(".turn").filter({ hasText: firstMessage }).last().locator(".turn-details");
+  await expect(page.locator(".turn-details ~ .live-message").getByText("완료 전에도 보이는 답변", { exact: true })).toBeVisible();
+  await page.evaluate(() => {
+    const meteor = (window as any).Meteor, apply = meteor.apply;
+    meteor.apply = function (method: string, args: any[], options: any, callback: any) {
+      if (method !== "codexm.call" || args[0] !== "web.items") return apply.call(this, method, args, options, callback);
+      if (args[1]?.cursor === "next-work-fixture") {
+        meteor.apply = apply;
+        queueMicrotask(() => callback(undefined, {
+          data: [{ item: { id: "late-work-fixture", type: "dynamicToolCall", tool: "추가 작업 검증" } }],
+        }));
+        return;
+      }
+      return apply.call(this, method, args, options, (error: any, result: any) =>
+        callback(error, error ? result : { ...result, nextCursor: "next-work-fixture" }));
+    };
+  });
+  await progress.locator(":scope > summary").click();
+  await expect(progress.getByText("추가 작업 검증", { exact: true })).toBeVisible();
+  await progress.locator(":scope > summary").click();
   await expect(page.locator(".chat-header")).not.toContainText("현재 실행");
   await input.fill("계정 B에서 실행할 지시");
   await account.selectOption("second-browser-login");

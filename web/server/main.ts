@@ -178,7 +178,9 @@ async function body(req: import("node:http").IncomingMessage) {
       } else if (req.url === "/auth/ticket" || req.url === "/auth/renew") {
         const { session, cookie } = auth.resume(req.headers.cookie);
         const principal = auth.principal(session);
-        const result = req.url === "/auth/ticket" ? { ticket: auth.ticket(session), principal, admin: principal === webAdmin } : {};
+        const result = req.url === "/auth/ticket" ? {
+          ticket: auth.ticket(session), principal, admin: principal === webAdmin, historyScope: auth.historyScope(session),
+        } : {};
         if (cookie) res.setHeader("Set-Cookie", cookie);
         res.end(JSON.stringify(result));
       } else if (req.url === "/auth/terminal-ticket") {

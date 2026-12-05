@@ -2,13 +2,14 @@ import { Meteor } from "meteor/meteor";
 import { Tracker } from "meteor/tracker";
 import { useSyncExternalStore } from "react";
 import type { Data } from "../imports/contracts/types";
+import { forgetBrowserHistory } from "../imports/ui/browser-history";
 import { currentSubscription, restoreCurrentPushSubscription } from "./push";
 export const queueDraftKeyPrefix = "codexm.queueDraft.";
 type AccessStatus = "checking" | "authenticated" | "anonymous" | "unavailable";
-type WebIdentity = { principal: string; admin: boolean };
+type WebIdentity = { principal: string; admin: boolean; historyScope: string };
 let state: Data = {};
 let access: WebIdentity & { status: AccessStatus; message: string; password: boolean; online: boolean } =
-  { status: "checking", message: "", password: true, online: false, principal: "", admin: false };
+  { status: "checking", message: "", password: true, online: false, principal: "", admin: false, historyScope: "" };
 const listeners = new Set<() => void>(),
   authListeners = new Set<() => void>();
 const documents = new Map<string, Data>();
@@ -64,7 +65,8 @@ export const useAccess = () =>
 function setAccess(status: AccessStatus, message = "", password = access.password, online = status === "authenticated",
   session: WebIdentity = access) {
   access = { status, message, password, online,
-    principal: status === "authenticated" ? session.principal : "", admin: status === "authenticated" && session.admin };
+    principal: status === "authenticated" ? session.principal : "", admin: status === "authenticated" && session.admin,
+    historyScope: status === "authenticated" ? session.historyScope : "" };
   for (const listener of authListeners) listener();
 }
 export function connectionAvailable() {
@@ -169,10 +171,12 @@ export function authenticate(message?: string): Promise<void> {
       const response = await authPost("ticket");
       if (epoch !== authEpoch) return;
       if (response.status === 401) {
+        const historyScope = access.historyScope;
         subscription?.stop();
         subscription = undefined;
         clearView();
         setAccess("anonymous", message || "로그인이 필요합니다.");
+        void forgetBrowserHistory(historyScope);
         try {
           const mode = await fetch("/auth/mode", { signal: AbortSignal.timeout(12_000) });
           if (mode.ok && epoch === authEpoch && access.status === "anonymous") {
@@ -196,7 +200,9 @@ export function authenticate(message?: string): Promise<void> {
       });
       retryDelay = 1000;
       renewAt = Date.now() + renewalInterval;
-      setAccess("authenticated", "", access.password, true, { principal: data.principal, admin: data.admin === true });
+      const historyScope = typeof data.historyScope === "string" && /^[a-f0-9]{64}$/.test(data.historyScope) ? data.historyScope : "";
+      if (access.historyScope !== historyScope) void forgetBrowserHistory(access.historyScope);
+      setAccess("authenticated", "", access.password, true, { principal: data.principal, admin: data.admin === true, historyScope });
       if (data.admin === true) void restoreCurrentPushSubscription().catch(() => {});
     } catch (error) {
       retryAuthentication(epoch, (error as Error).message);
@@ -224,6 +230,7 @@ export async function login(username: string, password: string) {
 
 export async function logout() {
   const pathAtSignOut = location.pathname;
+  const historyScope = access.historyScope;
   const subscription = await currentSubscription().catch(() => null);
   const response = await authPost("logout", subscription ? { endpoint: subscription.endpoint } : {});
   if (!response.ok) throw new Error("로그아웃하지 못했습니다.");
@@ -239,6 +246,7 @@ export async function logout() {
   resetConnection();
   clearView();
   setAccess("anonymous", "로그아웃했습니다.");
+  void forgetBrowserHistory(historyScope);
   await authenticate("로그아웃했습니다.");
 }
 

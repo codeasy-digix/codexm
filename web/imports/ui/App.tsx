@@ -85,7 +85,7 @@ export function App() {
   const projects=[...(catalog?.projects||[]),...(catalog?.otherProjects||[])];
   const selectedProject = projects.find(p => p.id === project);
   const newChatReady = settingsLoaded && !!catalog && (!project || !!selectedProject);
-  const chatState=useChatHistory(ready, selected, readAccount, access.online, access.principal);
+  const chatState=useChatHistory(ready, selected, readAccount, access.online, access.principal, access.historyScope);
   const history=chatState.history?.thread.id===selected?.id?chatState.history:undefined;
   const fileState = useChatFiles(ready, access.online, selected?.id ?? "", history?.turns, dialog?.kind === "files" && dialog.chat.id === selected?.id);
   const activity = useChatActivity(ready, selected?.id || "", readAccount);

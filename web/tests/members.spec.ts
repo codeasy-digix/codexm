@@ -151,7 +151,21 @@ test("signing out lets the next login restore its own chat and keeps incoming ch
   await signIn("member");
   await expect(page.getByRole("button", { name: "새 채팅", exact: true })).toBeEnabled();
   const memberChat = await create(page, "MEMBER_RESTORE_AFTER_SIGNOUT");
+  const hasSavedMemberChat = () => page.evaluate(thread => new Promise<boolean>(resolve => {
+    const db = indexedDB.open("codexm-recent-history", 1);
+    db.onerror = () => resolve(false);
+    db.onsuccess = () => {
+      if (!db.result.objectStoreNames.contains("transcripts")) { db.result.close(); resolve(false); return; }
+      const keys = db.result.transaction("transcripts").objectStore("transcripts").getAllKeys();
+      keys.onsuccess = () => {
+        resolve(keys.result.some(key => Array.isArray(key) && key[1] === thread));
+        db.result.close();
+      };
+    };
+  }), memberChat);
+  await expect.poll(hasSavedMemberChat).toBe(true);
   await signOut("로그인");
+  await expect.poll(hasSavedMemberChat).toBe(false);
   await page.goto(url + "/chat/" + data.thread);
   await signIn("primary");
   await expect(chat).toHaveAttribute("data-thread-id", data.thread);

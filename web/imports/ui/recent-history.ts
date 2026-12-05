@@ -61,13 +61,14 @@ export class RecentHistory {
   retain(thread: string, page: Transcript) {
     const size = page.turns.reduce((total, turn) => total + this.size(turn), 0) + (page.relayedInputs ? this.size(page.relayedInputs) : 0);
     this.forget(thread);
-    if (size > this.maxBytes) return;
+    if (size > this.maxBytes) return size;
     this.pages.set(thread, { page, size });
     this.bytes += size;
     for (const key of this.pages.keys()) {
       if (this.pages.size <= this.maxPages && this.bytes <= this.maxBytes) break;
       this.forget(key);
     }
+    return size;
   }
 
   forget(thread: string) {
