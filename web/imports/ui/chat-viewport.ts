@@ -53,10 +53,9 @@ function align(node: HTMLDivElement, view: View, prepended = false) {
 function shouldAlignAfterResize(node: HTMLDivElement, view: View) {
   if (!view.layout) return false;
   const { width, height, extent } = view.layout;
-  if (width !== node.clientWidth || height !== node.clientHeight) return true;
-  if (extent === node.scrollHeight) return false;
-  // Async content can reflow at the same time as a user scroll. Only restore
-  // for an unchanged or browser-clamped position when the pane size is stable.
+  if (width === node.clientWidth && height === node.clientHeight && extent === node.scrollHeight) return false;
+  // The composer can resize the pane while someone is scrolling. Reflow
+  // leaves the scroll position unchanged or clamps it to the new bounds.
   const clamped = Math.min(view.top, Math.max(0, node.scrollHeight - node.clientHeight));
   return Math.abs(node.scrollTop - clamped) < 1;
 }

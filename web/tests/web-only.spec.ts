@@ -960,7 +960,7 @@ test("account and model changes preserve effort and bulk settings apply to every
     await expect(fast(page)).toHaveAttribute("aria-pressed", "true");
     await model(page).selectOption(alternative!.model);
     await expect(effort(page)).toHaveValue("high");
-    await expect(fast(page)).toHaveAttribute("aria-pressed", "true");
+    await expect(fast(page)).toHaveAttribute("aria-pressed", String(alternative!.fast === true));
     await model(other).selectOption(capable!.model);
     await effort(other).selectOption("high");
     await fast(other).click();
@@ -1043,6 +1043,87 @@ test("account and model changes preserve effort and bulk settings apply to every
     expect(sent).toMatchObject(["immediate", "queue"].map(mode =>
       ({ mode, account: "first-browser-login", model: capable!.model, effort: "medium", service_tier: "fast" })));
   } finally { await another.close(); }
+});
+
+test("a new account can send after its models load even when the saved model is unavailable", async ({ page }) => {
+  await openFixture(page);
+  await page.getByRole("button", { name: "새 채팅", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("채팅을 시작할 계정").selectOption("first-browser-login");
+  await dialog.getByRole("button", { name: "채팅 만들기", exact: true }).click();
+  await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
+  const address = page.url();
+  const model = page.getByRole("combobox", { name: "모델", exact: true });
+  const effort = page.getByRole("combobox", { name: "Reasoning effort", exact: true });
+  const account = page.getByRole("combobox", { name: "이번에 사용할 계정", exact: true });
+  const fast = page.getByRole("button", { name: "Fast 모드", exact: true });
+  const input = page.getByRole("textbox", { name: "메시지", exact: true });
+  const send = page.getByRole("button", { name: "즉시 실행", exact: true });
+  const results = page.getByRole("status", { name: "현재 작업 상태", exact: true });
+  const models = await page.evaluate(() => new Promise<ChatModel[]>((resolve, reject) =>
+    (window as any).Meteor.apply("codexm.call", ["web.models", { account: "first-browser-login" }, ""], { noRetry: true },
+      (error: Error | null, list: ChatModel[]) => error ? reject(error) : resolve(list))));
+  const preferred = models.find(option => option.fast && option.efforts.includes("high"))!;
+  const fallback = models.find(option => option.model !== preferred?.model && option.efforts.includes("medium"))!;
+  expect(preferred).toBeDefined();
+  expect(fallback).toBeDefined();
+  await model.selectOption(preferred.model);
+  await effort.selectOption("high");
+  if (await fast.getAttribute("aria-pressed") !== "true") await fast.click();
+  await expect(fast).toHaveAttribute("aria-pressed", "true");
+  await input.fill("MODEL_PICKER_ORIGINAL_TURN");
+  await send.click();
+  await expect(page.locator(".user-message").getByText("MODEL_PICKER_ORIGINAL_TURN", { exact: true })).toBeVisible();
+  await expect(results).toHaveText("작업 완료");
+
+  // Model availability can differ by login. Keep the catalog behind the
+  // account switch while the user tries to send, then return a valid subset.
+  await page.evaluate((option: ChatModel) => {
+    const app = window as any, apply = app.Meteor.apply;
+    const pending: Array<() => void> = [];
+    let ready = false;
+    app.sentSettings = [];
+    app.releaseModelList = () => { ready = true; pending.splice(0).forEach(deliver => deliver()); };
+    app.Meteor.apply = function (name: string, params: any[], options: any, callback: any) {
+      if (name === "codexm.call" && params[0] === "web.models" && params[1]?.account === "second-browser-login") {
+        const deliver = () => queueMicrotask(() => callback(null, [option]));
+        if (ready) deliver();
+        else pending.push(deliver);
+        return;
+      }
+      if (name === "codexm.call" && params[0] === "web.send") app.sentSettings.push(params[1]);
+      return apply.call(this, name, params, options, callback);
+    };
+  }, { ...fallback, isDefault: true, defaultEffort: "medium", efforts: ["medium"], fast: false });
+
+  await account.selectOption("second-browser-login");
+  const prompt = "MODEL_PICKER_FALLBACK_TURN";
+  await input.fill(prompt);
+  await send.click();
+  const waiting = page.getByText("선택한 계정의 모델 목록을 불러오는 중입니다.", { exact: true });
+  await expect(waiting).toBeVisible();
+  await expect(input).toHaveValue(prompt);
+  expect(await page.evaluate(() => (window as any).sentSettings)).toHaveLength(0);
+
+  await page.evaluate(() => (window as any).releaseModelList());
+  await expect(waiting).toHaveCount(0);
+  await expect(model).toHaveValue(fallback.model);
+  await expect(effort).toHaveValue("medium");
+  await expect(fast).toHaveAttribute("aria-pressed", "false");
+  await send.click();
+  await expect(page.locator(".user-message").getByText(prompt, { exact: true })).toBeVisible();
+  await expect(results).toHaveText("작업 완료");
+  await input.fill("MODEL_PICKER_FALLBACK_QUEUE");
+  await page.getByRole("button", { name: "큐에 추가", exact: true }).click();
+  await expect(page.locator(".user-message").getByText("MODEL_PICKER_FALLBACK_QUEUE", { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(address);
+  expect(await page.evaluate(() => (window as any).sentSettings)).toMatchObject(["immediate", "queue"].map(mode =>
+    ({ mode, account: "second-browser-login", model: fallback.model, effort: "medium", service_tier: "default" })));
+
+  await account.selectOption("first-browser-login");
+  await expect(model).toHaveValue(preferred.model);
+  await expect(effort).toHaveValue("high");
+  await expect(fast).toHaveAttribute("aria-pressed", "true");
 });
 
 test("usage bars open a mobile schedule and redeem only the confirmed coupon", async ({ browser }) => {

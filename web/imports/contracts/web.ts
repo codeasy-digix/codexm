@@ -206,11 +206,21 @@ export type TurnSelection = { model: string; effort: string; fast: boolean };
 export const inheritTurnSelection: TurnSelection = { model: "", effort: "", fast: false };
 
 export function resolveTurnSelection(chat: ChatThread, models: ChatModel[], selection: TurnSelection) {
-  const chatModel = chat.model ? models.find(model => model.model === chat.model) : models.find(model => model.isDefault);
-  const selectedModel = selection.model ? models.find(model => model.model === selection.model) : chatModel;
+  const accountModel = models.find(model => model.isDefault) ?? models[0];
+  const chatModel = chat.model ? models.find(model => model.model === chat.model) : accountModel;
+  const preferredModel = selection.model ? models.find(model => model.model === selection.model) : chatModel;
+  const selectedModel = preferredModel ?? accountModel;
   const efforts = selectedModel?.efforts ?? [];
   const inheritedEffort = chat.reasoningEffort || chatModel?.defaultEffort || selectedModel?.defaultEffort;
-  return { chatModel, selectedModel, efforts, inheritedEffort, effort: selection.effort || inheritedEffort };
+  const preferredEffort = selection.effort || inheritedEffort;
+  const compatibleEffort = !preferredEffort || efforts.includes(preferredEffort);
+  const defaultEffort = selectedModel && efforts.includes(selectedModel.defaultEffort) ? selectedModel.defaultEffort : undefined;
+  const effort = selectedModel && !compatibleEffort ? defaultEffort : preferredEffort;
+  const fast = selection.fast && selectedModel?.fast === true;
+  return { chatModel, selectedModel, efforts, inheritedEffort, effort, fast,
+    modelFallback: !!selectedModel && !preferredModel,
+    effortFallback: !!selectedModel && !compatibleEffort,
+    fastFallback: !!selectedModel && selection.fast && !fast };
 }
 
 export function effortLabel(effort: string): string {

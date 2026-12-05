@@ -304,9 +304,9 @@ export function App() {
     // account or model whose defaults or supported options may differ.
     const current = resolveTurnSelection(chat, modelState.models, selection);
     const next = { ...patch };
-    if (!selection.effort && next.effort === undefined && current.effort) next.effort = current.effort;
-    if (patch.account !== undefined && !selection.model && current.selectedModel)
-      next.model = current.selectedModel.model;
+    if (!selection.effort && next.effort === undefined && current.inheritedEffort) next.effort = current.inheritedEffort;
+    const inheritedModel = chat.model || current.chatModel?.model;
+    if (patch.account !== undefined && !selection.model && inheritedModel) next.model = inheritedModel;
     edit(threadId, next);
   }
   function filter(next:Section,id="") {setSection(next);setProject(id);}
@@ -430,7 +430,7 @@ export function App() {
             </div>
           </div>}
           {chat && !isArchived && <TurnSettings
-            key={chat.id}
+            key={`${chat.id}:${account}`}
             chat={chat}
             models={modelState.models}
             loading={modelState.loading}
@@ -509,6 +509,8 @@ export function App() {
         switchAccount={switchAccount}
         suggestion={suggestion}
         models={modelState.models}
+        modelsLoading={modelState.loading}
+        modelsFailed={!!modelState.error}
         selection={selection}
         onCommand={command => openDialog({ kind: "command", chat, command, account })}
         onSent={id => {

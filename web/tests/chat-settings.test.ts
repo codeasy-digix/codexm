@@ -23,16 +23,28 @@ test("bulk settings accept explicit inherit and off but reject fields outside th
   }
 });
 
-test("selecting another model does not replace a chat's effort with the model default", () => {
+test("compatible choices keep the chat effort, and unavailable options fall back without changing preferences", () => {
   const chat: ChatThread = { id: "fixture", cwd: "/fixture", status: { type: "idle" }, updatedAt: 0,
     model: "original", reasoningEffort: "high" };
   const models: ChatModel[] = [
     { model: "original", displayName: "Original", isDefault: true, defaultEffort: "medium", efforts: ["medium", "high"], fast: true },
     { model: "other", displayName: "Other", isDefault: false, defaultEffort: "medium", efforts: ["medium"] },
   ];
-  const selection = { ...inheritTurnSelection, model: "other", fast: true };
-  const resolved = resolveTurnSelection(chat, models, selection);
-  assert.equal(resolved.effort, "high");
-  assert.equal(resolved.efforts.includes(resolved.effort), false);
-  assert.equal(resolveTurnSelection(chat, [], { ...selection, effort: "xhigh" }).effort, "xhigh");
+  const selection = { ...inheritTurnSelection, model: "original", fast: true };
+  const compatible = resolveTurnSelection(chat, models, selection);
+  assert.equal(compatible.effort, "high");
+  assert.equal(compatible.fast, true);
+  const other = resolveTurnSelection(chat, [{ ...models[1], isDefault: true }], selection);
+  assert.equal(other.selectedModel?.model, "other");
+  assert.equal(other.modelFallback, true);
+  assert.equal(other.inheritedEffort, "high");
+  assert.equal(other.effort, "medium");
+  assert.equal(other.fast, false);
+  assert.equal(other.effortFallback, true);
+  assert.equal(other.fastFallback, true);
+  assert.equal(resolveTurnSelection(chat, models, selection).selectedModel?.model, "original");
+  const loading = resolveTurnSelection(chat, [], { ...selection, effort: "xhigh" });
+  assert.equal(loading.selectedModel, undefined);
+  assert.equal(loading.effort, "xhigh");
+  assert.equal(loading.modelFallback, false);
 });

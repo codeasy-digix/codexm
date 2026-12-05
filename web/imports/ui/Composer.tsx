@@ -7,7 +7,7 @@ import { Modal } from "./Modal";
 import { PromptEditor } from "./PromptEditor";
 import { emptyPromptDraft, readPromptDraft, settleStoredPrompt, writePromptDraft, type PromptDraft } from "./prompt-draft";
 import {
-  composerAction, queueModifierForPlatform, resolveTurnSelection,
+  composerAction, effortLabel, queueModifierForPlatform, resolveTurnSelection,
   type ChatCommand, type ChatHistory, type ChatModel, type ChatThread, type LiveTurn, type TurnSelection,
 } from "../contracts/web";
 
@@ -25,6 +25,8 @@ type Props = {
   liveTurn?: Pick<LiveTurn, "id" | "status">;
   observedTurn?: string;
   models: ChatModel[];
+  modelsLoading: boolean;
+  modelsFailed: boolean;
   selection: TurnSelection;
   onCommand: (command: ChatCommand) => void;
   onSent: (id?: string) => void;
@@ -33,7 +35,8 @@ type Props = {
 type SendMode = "immediate" | "relay" | "queue";
 type Handoff = { mode: "relay" | "immediate"; turn?: string };
 
-export function Composer({ admin, chat, online, account, accountAvailable, webOnly, history, liveTurn, observedTurn, models, selection, onCommand, onSent, pendingAccountChange, switchAccount, suggestion }: Props) {
+export function Composer({ admin, chat, online, account, accountAvailable, webOnly, history, liveTurn, observedTurn, models,
+  modelsLoading, modelsFailed, selection, onCommand, onSent, pendingAccountChange, switchAccount, suggestion }: Props) {
   const queueModifier = queueModifierForPlatform(navigator.platform);
   const queueShortcut = queueModifier === "Meta" ? "⌘Enter" : "Ctrl+Enter";
   const [draft, setDraft] = useState(() => readPromptDraft(chat.id));
@@ -52,6 +55,7 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
   const [continued, setContinued] = useState<{ previous: string; turnId?: string }>();
   const busy = action !== undefined;
   const [error, setError] = useState("");
+  const [settingsBlocked, setSettingsBlocked] = useState(false);
   const [notice, setNotice] = useState("");
   const inFlight = useRef(false);
   const uploadInput = useRef<HTMLInputElement>(null);
@@ -89,15 +93,18 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
     lastSavedTurn?.status === "interrupted" ? lastSavedTurn.id : undefined;
   const hasInput = !!draft.text.trim() || !!draft.uploads?.length;
   const runToContinue = !!stoppedTurn && !hasInput && plainMessage;
-  const { selectedModel, effort, efforts } = resolveTurnSelection(chat, models, selection);
+  const { selectedModel, effort, fast, modelFallback, effortFallback, fastFallback } = resolveTurnSelection(chat, models, selection);
   const hasOverride = !!(selection.model || selection.effort);
-  const settingsError = (hasOverride || selection.fast) && !selectedModel ? "선택한 계정에서 사용할 수 있는 모델을 골라 주세요." :
-    hasOverride && effort && !efforts.includes(effort) ? "선택한 모델에서 지원하는 effort를 골라 주세요." :
-    selection.fast && !selectedModel?.fast ? "선택한 모델은 Fast를 지원하지 않습니다. 모델을 바꾸거나 Fast를 끄세요." : "";
+  const settingsError = !selectedModel && (hasOverride || selection.fast || switchAccount)
+    ? modelsLoading ? "선택한 계정의 모델 목록을 불러오는 중입니다." :
+      modelsFailed ? "모델 목록을 불러오지 못했습니다. 상단에서 다시 시도해 주세요." : "선택한 계정에 사용할 수 있는 모델이 없습니다."
+    : "";
   const turnSettings = selectedModel ? {
-    ...(selectedModel.fast ? { service_tier: selection.fast ? "fast" : "default" } : {}),
-    ...(hasOverride ? { model: selectedModel.model, effort } : {}),
+    ...(selectedModel.fast || fastFallback ? { service_tier: fast ? "fast" : "default" } : {}),
+    ...(hasOverride || modelFallback || effortFallback ? { model: selectedModel.model, effort } : {}),
   } : {};
+  const adjusted = [modelFallback && (selectedModel?.displayName || selectedModel?.model),
+    effortFallback && (effort ? effortLabel(effort) : "모델 기본 effort"), fastFallback && "Fast Off"].filter(Boolean);
   const actionDisabled = busy || !online || uncertain;
   const sendDisabled = actionDisabled || !hasInput;
   const uploadDisabled = busy || !online || !!draft.pending;
@@ -213,7 +220,8 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
         // An existing turn can accept input under its own settings. Bind
         // this request so it cannot become a new turn with a fallback.
         if (!turn || mode !== "immediate" || switchAccount || transfer || sent.goal || sent.plan) {
-          setError(settingsError);
+          setError("");
+          setSettingsBlocked(true);
           return "rejected";
         }
         parameters.turn_id = turn;
@@ -222,6 +230,7 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
     inFlight.current = true;
     setAction(mode);
     setError("");
+    setSettingsBlocked(false);
     setNotice("");
     const operation = crypto.randomUUID();
     if (!recalled) save({ ...sent, pending: operation });
@@ -286,13 +295,19 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
 
   async function resumeStopped() {
     if (!stoppedTurn || actionDisabled || relayID || inFlight.current) return;
-    if (!accountAvailable || settingsError && !canResumeGoal) {
-      setError(!accountAvailable ? "선택한 계정을 사용할 수 없습니다. 헤더에서 다른 계정을 골라 주세요." : settingsError);
+    if (!accountAvailable) {
+      setError("선택한 계정을 사용할 수 없습니다. 헤더에서 다른 계정을 골라 주세요.");
+      return;
+    }
+    if (settingsError && !canResumeGoal) {
+      setError("");
+      setSettingsBlocked(true);
       return;
     }
     inFlight.current = true;
     setAction("resume");
     setError("");
+    setSettingsBlocked(false);
     setNotice("");
     try {
       const result = await call<{ mode?: string; turn_id?: string }>("web.resume", {
@@ -343,6 +358,10 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
       : "즉시 실행은 이 채팅을 열어 둔 CLI의 계정을 사용합니다."}</p>}
     {pendingAccountChange && <p className="owner-note">{active && !draft.plan ? "즉시 실행은 현재 작업을 중단하고 새 요청을 시작합니다. 큐에 추가하면 새 계정에서 현재 작업을 먼저 이어갑니다." : "다음 입력부터 선택한 계정으로 전환합니다."}</p>}
     {draining && <p className="owner-note" role="status">기존 작업과 대기 입력이 끝나면 변경된 웹 계정이 자동 적용됩니다.</p>}
+    {!guiOwned && (!external || switchAccount) && adjusted.length > 0 &&
+      <p className="owner-note" role="status">다음 CodexM 작업에 {adjusted.join(" · ")} 설정을 적용합니다.</p>}
+    {settingsBlocked && settingsError && <p role={modelsLoading ? "status" : "alert"}
+      className={modelsLoading ? "owner-note" : "inline-error"}>{settingsError}</p>}
     {error && <p role="alert" className="inline-error">{error}</p>}
     {uncertain && <p className="inline-error">대화나 큐에서 이전 전송 결과를 확인하세요. <button type="button"
       className="text-button" onClick={() => save({ ...draft, pending: undefined })}>초안 계속 편집</button></p>}
