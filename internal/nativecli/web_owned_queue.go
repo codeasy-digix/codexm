@@ -43,6 +43,10 @@ type webQueuedInput struct {
 const webQueueID = "web-"
 const queueOnlyPausePrefix = "queue-only:"
 
+func queueOnlyPause(operation string) string {
+	return fmt.Sprintf("%s%x", queueOnlyPausePrefix, sha256.Sum256([]byte(operation)))
+}
+
 func (w *WebChat) queuePath(id string) string {
 	return filepath.Join(w.c.StateDir(), "web-chat", "queue", id+".json")
 }
@@ -58,6 +62,12 @@ func (w *WebChat) readOwnedQueue(id string) ([]webQueuedInput, error) {
 	var q []webQueuedInput
 	if err := json.Unmarshal(b, &q); err != nil {
 		return nil, errors.New("웹 대기열을 읽을 수 없습니다.")
+	}
+	for i := range q {
+		// Older releases blocked this definite pre-send rejection permanently.
+		if q[i].Goal && q[i].State == "blocked" && q[i].Detail == errWebUnfinishedGoal.Error() {
+			q[i].State = "pending"
+		}
 	}
 	// Older versions retained already-started, explicitly stopped handoff
 	// markers in the queue. Never show or rearm those as pending inputs.
@@ -126,12 +136,12 @@ func (w *WebChat) pauseWebQueue(ctx context.Context, id, operation string) (any,
 	if err != nil {
 		return nil, err
 	}
-	if nextWebQueuedInput(q) < 0 {
+	if len(q) == 0 {
 		return nil, errWebQueueGone
 	}
 	// This barrier shares the dispatcher lock and survives a restart. It
 	// does not interrupt the current turn or change the native Codex queue.
-	marker := fmt.Sprintf("%s%x", queueOnlyPausePrefix, sha256.Sum256([]byte(operation)))
+	marker := queueOnlyPause(operation)
 	if err := config.AtomicWrite(w.queuePausePath(id), []byte(marker), 0600); err != nil {
 		return nil, err
 	}
@@ -212,6 +222,16 @@ func queueLoginKey(c *webConnection) string {
 	return c.login.Revision
 }
 
+func (w *WebChat) queueAccount(target *webConnection) string {
+	if target.account == "default" && target.login.Key != "" {
+		if linked := accounts.LinkedNativeDefault(w.c); linked != "" &&
+			accounts.InspectIdentity(w.c, linked).Key == target.login.Key {
+			return linked
+		}
+	}
+	return target.account
+}
+
 func (w *WebChat) enqueueWebInput(ctx context.Context, target *webConnection, r Request, p webParams) (any, error) {
 	var gui *guiOwner
 	// The native GUI queue carries input only. Web execution settings need a
@@ -241,17 +261,27 @@ func (w *WebChat) enqueueWebInput(ctx context.Context, target *webConnection, r 
 	if err != nil {
 		return nil, err
 	}
+	if len(q) == 0 && legacyStopPause(paused) && !w.guiTransferActive(p.Thread) {
+		// Old releases also left a barrier after stopping an empty queue.
+		// With both queues now empty, preserve the resume token separately.
+		if native, err := readWebQueue(ctx, target.client, p.Thread); err == nil && len(native.Data) == 0 {
+			stopped, err := w.readStoppedTurn(p.Thread, paused)
+			if err != nil {
+				return nil, err
+			}
+			if err := w.saveStoppedTurn(p.Thread, *stopped); err != nil {
+				return nil, err
+			}
+			if err := os.Remove(w.queuePausePath(p.Thread)); err != nil {
+				return nil, err
+			}
+			paused = ""
+		}
+	}
 	if len(q) >= 100 {
 		return nil, errors.New("이 채팅의 웹 대기열이 가득 찼습니다.")
 	}
-	account := target.account
-	if account == "default" {
-		if linked := accounts.LinkedNativeDefault(w.c); linked != "" &&
-			accounts.InspectIdentity(w.c, linked).Key == target.login.Key && target.login.Key != "" {
-			account = linked
-		}
-	}
-	queued := webQueuedInput{ID: webQueueID + r.Operation, Text: p.Text, Account: account,
+	queued := webQueuedInput{ID: webQueueID + r.Operation, Text: p.Text, Account: w.queueAccount(target),
 		Identity: queueLoginKey(target), State: "pending", Skills: p.selectedSkills, Goal: p.Goal, Plan: p.Plan,
 		Model: p.Model, Effort: p.Effort, ServiceTier: p.ServiceTier, Uploads: p.uploads}
 	if gui != nil {
@@ -262,7 +292,7 @@ func (w *WebChat) enqueueWebInput(ctx context.Context, target *webConnection, r 
 		return nil, err
 	}
 	result := map[string]any{"thread_id": p.Thread, "mode": "queue", "queued_id": queued.ID, "status": "accepted",
-		"account": queued.Account, "gui": queued.GUIWriter != nil, "handoffError": "", "plan": p.Plan}
+		"account": queued.Account, "gui": queued.GUIWriter != nil, "handoffError": "", "plan": p.Plan, "queue_paused": paused != ""}
 	if paused != "" {
 		return result, nil
 	}
@@ -380,7 +410,7 @@ func (w *WebChat) pinQueueToAccount(id string, q []webQueuedInput, target *webCo
 }
 
 func nextWebQueuedInput(q []webQueuedInput) int {
-	return slices.IndexFunc(q, func(input webQueuedInput) bool { return input.State != "held" })
+	return slices.IndexFunc(q, func(input webQueuedInput) bool { return input.State != "held" && input.State != "paused" })
 }
 
 func (w *WebChat) noteQueueWait(id string, q []webQueuedInput, index int, err error) error {
@@ -582,6 +612,11 @@ func (w *WebChat) startQueuedInput(ctx context.Context, owner *webInputOwner, id
 	if err := w.verifyLogin(ctx, owner.web); err != nil {
 		return w.noteQueueWait(id, q, index, err)
 	}
+	if next.Goal {
+		if _, err := readGoalForChange(ctx, owner.client, id, next.Text); err != nil {
+			return w.noteQueueWait(id, q, index, err)
+		}
+	}
 	if next.ResumeFrom != "" {
 		turns, err := recentWebTurns(ctx, owner.client, id, 1)
 		if err != nil {
@@ -647,9 +682,12 @@ func (w *WebChat) startQueuedInput(ctx context.Context, owner *webInputOwner, id
 func (w *WebChat) finishQueuedInput(id string, q []webQueuedInput, index int, err error) error {
 	next := &q[index]
 	if err != nil {
-		if errors.Is(err, errWebInputUnconfirmed) {
+		switch {
+		case errors.Is(err, errWebInputUnconfirmed):
 			next.Detail = "전송 결과를 확인하지 못했습니다. 채팅을 확인해 주세요."
-		} else {
+		case errors.Is(err, errWebUnfinishedGoal):
+			next.State, next.Detail = "pending", errWebUnfinishedGoal.Error()
+		default:
 			next.State, next.Detail = "blocked", cr.SafeText(err.Error())
 		}
 		return w.saveOwnedQueue(id, q)
@@ -734,7 +772,7 @@ func (w *WebChat) ownedQueueDisplay(id string) ([]json.RawMessage, error) {
 	return items, nil
 }
 
-func (w *WebChat) changeOwnedQueue(method string, p webParams) (any, error) {
+func (w *WebChat) changeOwnedQueue(ctx context.Context, target *webConnection, method string, p webParams) (any, error) {
 	q, err := w.readOwnedQueue(p.Thread)
 	if err != nil {
 		return nil, err
@@ -755,6 +793,13 @@ func (w *WebChat) changeOwnedQueue(method string, p webParams) (any, error) {
 		result["deleted"], result["check_history"] = true, q[index].State == "sending"
 		q = slices.Delete(q, index, index+1)
 	} else {
+		if p.Mode != "" || p.SwitchAccount {
+			if err := w.changeOwnedQueueState(ctx, target, &q[index], p); err != nil {
+				return nil, err
+			}
+			result["updated"] = true
+			return result, w.saveOwnedQueue(p.Thread, q)
+		}
 		if q[index].State == "sending" {
 			return nil, errWebQueueUncertain
 		}
@@ -774,10 +819,43 @@ func (w *WebChat) changeOwnedQueue(method string, p webParams) (any, error) {
 			return nil, errors.New("GUI 대기 입력은 일반 메시지로 수정할 수 있습니다.")
 		}
 		q[index].Text, q[index].Goal, q[index].Plan = p.Text, p.Goal, p.Plan
-		if q[index].State != "held" {
+		if q[index].State != "held" && q[index].State != "paused" {
 			q[index].State, q[index].Detail = "pending", ""
 		}
 		result["updated"] = true
 	}
 	return result, w.saveOwnedQueue(p.Thread, q)
+}
+
+func (w *WebChat) changeOwnedQueueState(ctx context.Context, target *webConnection, entry *webQueuedInput, p webParams) error {
+	switch {
+	case p.Mode == "pause" && !p.SwitchAccount && entry.State == "pending":
+		entry.State = "paused"
+	case p.Mode == "resume" && !p.SwitchAccount && entry.State == "paused":
+		if entry.GUIWriter == nil && entry.Identity != queueLoginKey(target) {
+			return errors.New("이 입력을 등록한 계정을 선택한 뒤 재개해 주세요.")
+		}
+		entry.State = "pending"
+	case p.Mode == "" && p.SwitchAccount && entry.State == "held":
+		member, err := webThreadMember(w.c, p.Thread)
+		if err != nil {
+			return err
+		}
+		if member != "" || (p.Principal != "" && p.Principal != webPrimaryUser) {
+			return errWebMemberPermissions
+		}
+		if err := w.verifyLogin(ctx, target); err != nil {
+			return err
+		}
+		if entry.Model != "" {
+			if err := target.validateTurnModel(ctx, entry.Model, entry.Effort); err != nil {
+				return err
+			}
+		}
+		entry.Account, entry.Identity = w.queueAccount(target), queueLoginKey(target)
+		entry.GUIWriter, entry.State, entry.Detail = nil, "pending", ""
+	default:
+		return errWebQueueChanged
+	}
+	return nil
 }

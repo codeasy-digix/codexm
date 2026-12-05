@@ -231,8 +231,13 @@ func (w *WebChat) history(ctx context.Context, c *webConnection, p webParams) (a
 		return nil, err
 	}
 	var queuePause string
+	var stopped *webStoppedTurn
 	if w.webOnly {
 		queuePause, err = w.readQueuePause(p.Thread)
+		if err != nil {
+			return nil, err
+		}
+		stopped, err = w.readStoppedTurn(p.Thread, queuePause)
 		if err != nil {
 			return nil, err
 		}
@@ -250,6 +255,7 @@ func (w *WebChat) history(ctx context.Context, c *webConnection, p webParams) (a
 						return nil, queueErr
 					}
 					return map[string]any{"thread": draft, "turns": []WebTurn{}, "queue": q, "queuePause": queuePause,
+						"stoppedTurn":     stopped,
 						"queueOnlyPaused": strings.HasPrefix(queuePause, queueOnlyPausePrefix), "pending": []webPendingRequest{}, "webOnly": true}, nil
 				}
 			}
@@ -332,6 +338,7 @@ func (w *WebChat) history(ctx context.Context, c *webConnection, p webParams) (a
 	if w.webOnly {
 		result["webOnly"], result["executionAccount"] = true, executionAccount
 		result["queuePause"] = queuePause
+		result["stoppedTurn"] = stopped
 		result["queueOnlyPaused"] = strings.HasPrefix(queuePause, queueOnlyPausePrefix)
 		result["guiHandoffAvailable"] = w.guiRelayThread(p.Thread) != "" && !entry.Archived && entry.RolloutPath != ""
 	}
@@ -343,7 +350,7 @@ func (w *WebChat) history(ctx context.Context, c *webConnection, p webParams) (a
 		cancel()
 	}
 	if p.Cursor == "" {
-		result["relayedInputs"] = webRelayedInputs(w.c, p.Thread)
+		result["relayedInputs"] = w.recordedWebInputs(p.Thread)
 	}
 	revision, _ := webHistoryEntryRevision(ctx, home, entry)
 	// The live reply and queue above are always read from the official server.

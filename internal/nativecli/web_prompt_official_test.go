@@ -195,3 +195,96 @@ func TestWebOnlyOfficialPromptGoalsAndSkills(t *testing.T) {
 		t.Fatal("the web bridge allowed an arbitrary skill path")
 	}
 }
+
+func TestWebGoalInputAppearsDuringAnActiveTurn(t *testing.T) {
+	f := webOnlyFixture(t)
+	w := NewWebChat(f.ctx, f.c)
+	defer w.Close()
+	call := webTestCall(t, w, f.ctx)
+	chat, err := call("web.create", map[string]any{"account": "alpha", "cwd": f.cmd.Dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := chat["thread"].(map[string]any)["id"].(string)
+	first, err := call("web.send", map[string]any{"thread_id": id, "account": "alpha", "mode": "immediate", "text": "GUI_FIXTURE_ACTIVE_WITH_NEW_GOAL"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := first["turn_id"].(string)
+	connection := w.connections["alpha"]
+	assertFixtureModelLogin(t, f, "GUI_FIXTURE_ACTIVE_WITH_NEW_GOAL", "alpha")
+	waitWebNativeTurn(t, f, connection, id, turn, "inProgress")
+
+	const prompt = "/goal Keep the verified fixture on the same goal"
+	sent, err := call("web.send", map[string]any{"thread_id": id, "account": "alpha", "mode": "immediate", "text": prompt})
+	if err != nil || sent["mode"] != "goal" || sent["goal_history_unconfirmed"] != nil {
+		t.Fatal("the active goal was not accepted and recorded", sent, err)
+	}
+	history, err := call("web.history", map[string]any{"thread_id": id, "account": "alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	visible, _ := history["relayedInputs"].([]any)
+	if len(visible) != 1 || visible[0].(map[string]any)["text"] != prompt {
+		t.Fatal("the accepted goal did not appear exactly once in web history", visible)
+	}
+	waitWebNativeTurn(t, f, connection, id, turn, "inProgress")
+	if f.requests() != 1 {
+		t.Fatal("displaying the goal submitted another prompt")
+	}
+	reopened := NewWebChat(f.ctx, f.c)
+	defer reopened.Close()
+	if inputs := reopened.recordedWebInputs(id); len(inputs) != 1 || inputs[0].Text != prompt {
+		t.Fatal("the displayed input did not survive a bridge restart")
+	}
+}
+
+func TestWebQueuedGoalWaitsForThePrecedingGoal(t *testing.T) {
+	f := webOnlyFixture(t)
+	w := NewWebChat(f.ctx, f.c)
+	defer w.Close()
+	call := webTestCall(t, w, f.ctx)
+	chat, err := call("web.create", map[string]any{"account": "alpha", "cwd": f.cmd.Dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := chat["thread"].(map[string]any)["id"].(string)
+	first, err := call("web.send", map[string]any{"thread_id": id, "account": "alpha", "mode": "immediate", "text": "MATERIALIZE_QUEUED_GOAL_CHAT"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection := w.connections["alpha"]
+	waitWebNativeTurn(t, f, connection, id, first["turn_id"].(string), "completed")
+	if err := connection.client.Call(f.ctx, "thread/goal/set", map[string]any{
+		"threadId": id, "objective": "Previous incomplete fixture goal", "status": "paused", "origin": "user",
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	const objective = "GUI_FIXTURE_ACTIVE_NEXT_QUEUED_GOAL"
+	queued, err := call("web.send", map[string]any{"thread_id": id, "account": "alpha", "mode": "queue", "text": "/goal " + objective})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q, err := w.readOwnedQueue(id)
+	if err != nil || len(q) != 1 || q[0].ID != queued["queued_id"] || q[0].State != "pending" || q[0].Detail != errWebUnfinishedGoal.Error() {
+		t.Fatal("the next goal did not remain retryable", q, err)
+	}
+	// Verify that an older release's definite rejection can also proceed.
+	q[0].State = "blocked"
+	if err := w.saveOwnedQueue(id, q); err != nil {
+		t.Fatal(err)
+	}
+	if err := connection.client.SetGoalStatus(f.ctx, id, "complete", "user"); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.advanceOwnedQueue(f.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	assertFixtureModelLogin(t, f, objective, "alpha")
+	if q, err := w.readOwnedQueue(id); err != nil || len(q) != 0 {
+		t.Fatal("an accepted queued goal remained in the queue", q, err)
+	}
+	if inputs := w.recordedWebInputs(id); len(inputs) != 1 || inputs[0].Text != "/goal "+objective {
+		t.Fatal("the dispatched goal was not shown in history")
+	}
+}

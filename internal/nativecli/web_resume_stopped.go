@@ -2,9 +2,53 @@ package nativecli
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
+
+	"github.com/codeasy-digix/codexm/internal/config"
 )
+
+type webStoppedTurn struct {
+	ID    string `json:"id,omitempty"`
+	Token string `json:"token"`
+}
+
+func (w *WebChat) stoppedTurnPath(id string) string {
+	return filepath.Join(filepath.Dir(w.queuePath(id)), id+".stopped")
+}
+
+func (w *WebChat) readStoppedTurn(id, pause string) (*webStoppedTurn, error) {
+	body, err := os.ReadFile(w.stoppedTurnPath(id))
+	if os.IsNotExist(err) {
+		if legacyStopPause(pause) {
+			return &webStoppedTurn{Token: pause}, nil
+		}
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var stopped webStoppedTurn
+	if err := json.Unmarshal(body, &stopped); err != nil || stopped.Token == "" {
+		return nil, errors.New("중지한 작업의 상태를 읽을 수 없습니다.")
+	}
+	return &stopped, nil
+}
+
+func (w *WebChat) saveStoppedTurn(id string, stopped webStoppedTurn) error {
+	body, err := json.Marshal(stopped)
+	if err != nil {
+		return err
+	}
+	return config.AtomicWrite(w.stoppedTurnPath(id), body, 0600)
+}
+
+func legacyStopPause(pause string) bool {
+	return pause != "" && !strings.HasPrefix(pause, queueOnlyPausePrefix) && !strings.HasPrefix(pause, guiHandoffPausePrefix)
+}
 
 // A stopped turn can be continued on its original chat with one new official
 // turn. The caller holds the chat mutation lock and the queue remains paused.
@@ -13,7 +57,11 @@ func (w *WebChat) resumeStoppedTurn(ctx context.Context, target *webConnection, 
 	if err != nil {
 		return nil, err
 	}
-	if !w.webOnly || p.Turn == "" || paused == "" || p.QueuePause != paused || strings.HasPrefix(paused, queueOnlyPausePrefix) {
+	stopped, err := w.readStoppedTurn(p.Thread, paused)
+	if err != nil {
+		return nil, err
+	}
+	if !w.webOnly || p.Turn == "" || stopped == nil || p.QueuePause != stopped.Token || (stopped.ID != "" && p.Turn != stopped.ID) {
 		return nil, errors.New("중지 상태가 바뀌었습니다. 현재 채팅을 다시 확인해 주세요.")
 	}
 	owner, err := w.acquireWebChat(ctx, target, p.Thread, webAcquire{prepare: true})

@@ -88,9 +88,13 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
     ? startingTurn ?? liveTurn?.id ?? history?.turns.slice().reverse().find(t => t.status === "inProgress")?.id : undefined;
   const draining = !!history?.loginDraining;
   const queue = history?.queue || [];
-  const canResumeGoal = history?.goal?.status === "paused";
-  const stoppedTurn = history?.queuePause && !history.queueOnlyPaused && !active && !external && !starting &&
-    (!history.goal || history.goal.status === "complete" || canResumeGoal) &&
+  const goal = history?.goal;
+  const canResumeGoal = goal?.status === "paused";
+  const stopped = history?.stoppedTurn === undefined
+    ? history?.queueOnlyPaused ? undefined : history?.queuePause ? { token: history.queuePause, id: undefined } : undefined
+    : history.stoppedTurn;
+  const stoppedTurn = stopped?.token && (!stopped.id || stopped.id === lastSavedTurn?.id) && !active && !external && !starting &&
+    (!goal || goal.status === "complete" || canResumeGoal) &&
     lastSavedTurn?.status === "interrupted" ? lastSavedTurn.id : undefined;
   const hasInput = !!draft.text.trim() || !!draft.uploads?.length;
   const runToContinue = !!stoppedTurn && !hasInput && plainMessage;
@@ -238,7 +242,8 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
     try {
       const result = await call<{ mode: "start" | "steer" | "queue" | "relay" | "goal"; relay_id?: string; account?: string;
         thread_id?: string; goal_activation_unconfirmed?: boolean; handoffError?: string; gui?: boolean;
-        continuationStarted?: boolean; plan?: boolean; handoff?: "gui" | "web" }>("web.send", parameters, operation);
+        continuationStarted?: boolean; plan?: boolean; handoff?: "gui" | "web"; queue_paused?: boolean;
+        goal_history_unconfirmed?: boolean }>("web.send", parameters, operation);
       if (result.mode === "relay" && result.relay_id) {
         relayText.current = sent.text;
         relayOperation.current = operation;
@@ -250,16 +255,18 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
       }
       if (!recalled) settle(operation, true);
       if (result.plan) {
-        setNotice(result.handoffError || "다음 턴을 계획 모드로 시작하도록 요청했습니다.");
+        setNotice(result.queue_paused ? "계획을 큐에 추가했습니다. 전체 대기열이 일시정지돼 있습니다." :
+          result.handoffError || "다음 턴을 계획 모드로 시작하도록 요청했습니다.");
       } else if (mode === "queue") {
         const label = result.account === "default" ? "기본 계정" : result.account;
         const queuedNotice = result.gui ? "GUI에서 실행할 입력을 큐에 추가했습니다." :
           label ? `${label} 계정의 입력을 큐에 추가했습니다.` : "큐에 추가했습니다.";
-        setNotice(result.handoffError ? queuedNotice + " " + result.handoffError :
+        setNotice(result.queue_paused ? queuedNotice + " 전체 대기열이 일시정지돼 있습니다." :
+          result.handoffError ? queuedNotice + " " + result.handoffError :
           result.continuationStarted ? queuedNotice + " 이전 작업을 먼저 이어갑니다." :
           hasOverride && !usesSettings ? queuedNotice + " 이 입력은 채팅의 실행 설정으로 처리됩니다." : queuedNotice);
       } else if (result.mode === "goal") {
-        setNotice("채팅 목표를 시작했습니다.");
+        setNotice(result.goal_history_unconfirmed ? "목표를 시작했습니다. 대화에 입력을 기록하지 못했습니다." : "채팅 목표를 시작했습니다.");
       } else if (result.goal_activation_unconfirmed) {
         setNotice("입력을 전송했습니다. 상단에서 목표 상태를 확인해 주세요.");
       } else {
@@ -312,11 +319,12 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
     setNotice("");
     try {
       const result = await call<{ mode?: string; turn_id?: string }>("web.resume", {
-        thread_id: chat.id, turn_id: stoppedTurn, account, queue_pause: history?.queuePause, ...turnSettings,
+        thread_id: chat.id, turn_id: stoppedTurn, account, queue_pause: stopped?.token, ...turnSettings,
       }, crypto.randomUUID());
       if (!result.turn_id && result.mode !== "goal") throw new Error("재개 결과를 확인할 수 없습니다.");
       setContinued({ previous: stoppedTurn, turnId: result.turn_id });
-      setNotice(result.mode === "goal" ? "중지한 목표를 이어갑니다." : "중단한 작업을 이어갑니다.");
+      const resumed = result.mode === "goal" ? "중지한 목표를 이어갑니다." : "중단한 작업을 이어갑니다.";
+      setNotice(history?.queuePause ? resumed + " 전체 대기열은 일시정지 상태입니다." : resumed);
     } catch (reason) {
       setError((reason as Error).message);
     } finally {
@@ -336,7 +344,7 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
       const result = await call<{ interrupted: boolean; queue_pause?: string }>("web.interrupt", {
         thread_id: chat.id, account: history?.executionAccount || account, turn_id: turn,
       }, crypto.randomUUID());
-      if (result.queue_pause && result.interrupted) setNotice("현재 작업을 중지했습니다.");
+      if (result.interrupted) setNotice(result.queue_pause ? "현재 작업과 대기열을 중지했습니다." : "현재 작업을 중지했습니다.");
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -348,7 +356,7 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
 
   return <div className="composer-wrap">
     <ChatQueue thread={chat.id} account={account} items={queue} pause={history?.queuePause} queueOnlyPaused={history?.queueOnlyPaused}
-      busy={busy || !online} sendDisabled={uncertain}
+      busy={busy || !online} sendDisabled={uncertain} canChangeAccount={admin && accountAvailable}
       onChanged={onQueueChanged} onRequeue={input => send("queue", input)} />
     {guiOwned && <p className="owner-note">{canRelayHere
       ? (switchAccount ? "GUI 중계는 데스크톱 계정으로 전달합니다. 선택한 계정은 큐에 추가할 때 사용합니다." : "GUI 중계는 데스크톱의 계정과 모델로 전달합니다.")

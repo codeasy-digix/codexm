@@ -14,6 +14,7 @@ import (
 
 	"github.com/codeasy-digix/codexm/internal/accounts"
 	"github.com/codeasy-digix/codexm/internal/catalog"
+	"github.com/codeasy-digix/codexm/internal/config"
 	cr "github.com/codeasy-digix/codexm/internal/runtime"
 )
 
@@ -369,6 +370,110 @@ func TestWebResumeStoppedTurnLeavesFollowingInputPaused(t *testing.T) {
 	}
 }
 
+func TestWebStopWithoutQueueAcceptsNewInputOnAnotherAccount(t *testing.T) {
+	for _, legacy := range []bool{false, true} {
+		t.Run(map[bool]string{false: "current", true: "legacy"}[legacy], func(t *testing.T) {
+			f := webOnlyFixture(t)
+			w := NewWebChat(f.ctx, f.c)
+			defer w.Close()
+			call := webTestCall(t, w, f.ctx)
+			chat, err := call("web.create", map[string]any{"account": "alpha", "cwd": f.cmd.Dir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := chat["thread"].(map[string]any)["id"].(string)
+			const running = "GUI_FIXTURE_ACTIVE_STOP_WITH_EMPTY_QUEUE"
+			started, err := call("web.send", map[string]any{"thread_id": id, "account": "alpha", "mode": "immediate", "text": running})
+			if err != nil {
+				t.Fatal(err)
+			}
+			turn := started["turn_id"].(string)
+			assertFixtureModelLogin(t, f, running, "alpha")
+			stopped, err := call("web.interrupt", map[string]any{"thread_id": id, "account": "alpha", "turn_id": turn})
+			if err != nil || stopped["queue_pause"] != "" || stopped["interrupted"] != true {
+				t.Fatal("Stop paused a queue without waiting inputs", stopped, err)
+			}
+			waitWebNativeTurn(t, f, w.connections["alpha"], id, turn, "interrupted")
+			token := stopped["stop_token"].(string)
+			if legacy {
+				if err := os.Remove(w.stoppedTurnPath(id)); err != nil {
+					t.Fatal(err)
+				}
+				if err := config.AtomicWrite(w.queuePausePath(id), []byte(token), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.once.Do(func() { close(f.release) })
+			resumed, err := call("web.resume", map[string]any{"thread_id": id, "account": "beta", "turn_id": turn, "queue_pause": token})
+			if err != nil || resumed["thread_id"] != id {
+				t.Fatal("the exact stopped turn did not resume on the selected account", resumed, err)
+			}
+			waitWebNativeTurn(t, f, w.connections["beta"], id, resumed["turn_id"].(string), "completed")
+			const followup = "FRESH_QUEUE_INPUT_AFTER_EMPTY_STOP"
+			saved, err := call("web.send", map[string]any{"thread_id": id, "account": "beta", "mode": "queue", "text": followup})
+			if err != nil || saved["queue_paused"] != false {
+				t.Fatal("a new input inherited an empty-queue Stop", saved, err)
+			}
+			assertFixtureModelLogin(t, f, followup, "beta")
+		})
+	}
+}
+
+func TestWebPauseOneQueueInputLetsOtherInputsRun(t *testing.T) {
+	f := webOnlyFixture(t)
+	w := NewWebChat(f.ctx, f.c)
+	defer w.Close()
+	call := webTestCall(t, w, f.ctx)
+	chat, err := call("web.create", map[string]any{"account": "alpha", "cwd": f.cmd.Dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := chat["thread"].(map[string]any)["id"].(string)
+	send := func(mode, text string) map[string]any {
+		t.Helper()
+		result, err := call("web.send", map[string]any{"thread_id": id, "account": "alpha", "mode": mode, "text": text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	started := send("immediate", "GUI_FIXTURE_ACTIVE_QUEUE_PAUSE_ONE")
+	const first, second = "QUEUE_ITEM_PAUSED_EXPLICITLY", "QUEUE_ITEM_CONTINUES"
+	firstID := send("queue", first)["queued_id"]
+	send("queue", second)
+	change := map[string]any{"thread_id": id, "account": "alpha", "queued_id": firstID, "expected_text": first, "mode": "pause"}
+	if _, err := call("web.queueUpdate", change); err != nil {
+		t.Fatal(err)
+	}
+	f.once.Do(func() { close(f.release) })
+	waitWebNativeTurn(t, f, w.connections["alpha"], id, started["turn_id"].(string), "completed")
+	if err := w.advanceOwnedQueue(f.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	assertFixtureModelLogin(t, f, second, "alpha")
+	q, err := w.readOwnedQueue(id)
+	if err != nil || len(q) != 1 || q[0].ID != firstID || q[0].State != "paused" {
+		t.Fatal("the paused input did not remain in the queue", q, err)
+	}
+	pause, err := w.readQueuePause(id)
+	if err != nil || pause != "" {
+		t.Fatal("an individual hold paused the entire queue", err)
+	}
+	change["mode"] = "resume"
+	if _, err := call("web.queueUpdate", change); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(80 * time.Millisecond) {
+		if err := w.advanceOwnedQueue(f.ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if q, err := w.readOwnedQueue(id); err == nil && len(q) == 0 {
+			break
+		}
+	}
+	assertFixtureModelLogin(t, f, first, "alpha")
+}
+
 func TestWebQueueWaitsForTransferredNativeGoal(t *testing.T) {
 	f := webOnlyFixture(t)
 	w := NewWebChat(f.ctx, f.c)
@@ -484,6 +589,19 @@ func TestWebOnlyExhaustedAccountHandoffPreservesPendingInput(t *testing.T) {
 		t.Fatal("the original account's queued input was lost, rebound or replayed", pending, err)
 	}
 	waitWebNativeTurn(t, f, w.connections["beta"], id, first["turn_id"].(string), "failed")
+	if _, err := call("web.queueUpdate", map[string]any{"thread_id": id, "account": "beta", "queued_id": queued["queued_id"],
+		"switch_account": true, "expected_text": pending[0].Text}); err != nil {
+		t.Fatal("explicitly reassigning a held input failed", err)
+	}
+	for deadline := time.Now().Add(8 * time.Second); time.Now().Before(deadline); time.Sleep(80 * time.Millisecond) {
+		if err := w.advanceOwnedQueue(f.ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if q, err := w.readOwnedQueue(id); err == nil && len(q) == 0 {
+			break
+		}
+	}
+	assertFixtureModelLogin(t, f, "FIXTURE_PRESERVED_OLD_INPUT", "beta")
 }
 
 func TestWebOnlyExplicitHandoffFromOfficialSocket(t *testing.T) {

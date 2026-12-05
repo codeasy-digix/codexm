@@ -372,6 +372,8 @@ Meteor.methods({
         if (method === "web.send" && (params.gui_handoff || params.mode === "relay" ||
           params.switch_account || params.goal || params.plan || (Array.isArray(params.skills) && params.skills.length)))
           throw new Meteor.Error("forbidden", "회원 채팅에서는 일반 메시지를 보낼 수 있습니다.");
+        if (method === "web.queueUpdate" && params.switch_account)
+          throw new Meteor.Error("forbidden", "회원 채팅의 실행 계정은 변경할 수 없습니다.");
         params.account = "default";
       }
       if (method === "web.catalog") {

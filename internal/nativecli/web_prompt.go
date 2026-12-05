@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/codeasy-digix/codexm/internal/jobs"
@@ -148,13 +149,15 @@ func goalObjective(text string, goal bool) string {
 	return ""
 }
 
+var errWebUnfinishedGoal = errors.New("이 채팅에 완료되지 않은 목표가 있습니다. 현재 목표의 내용을 확인해 주세요.")
+
 func readGoalForChange(ctx context.Context, client *cr.Client, id, objective string) (*jobs.Goal, error) {
 	current, err := client.Goal(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	if current != nil && current.Objective != objective && current.Status != "complete" {
-		return nil, errors.New("이 채팅에 완료되지 않은 목표가 있습니다. 현재 목표의 내용을 확인해 주세요.")
+		return nil, errWebUnfinishedGoal
 	}
 	return current, nil
 }
@@ -187,6 +190,7 @@ func (w *WebChat) deliverGoal(ctx context.Context, owner *webInputOwner, selecte
 	}
 	var reply struct{ Goal *jobs.Goal }
 	params := map[string]any{"threadId": p.Thread, "objective": objective, "status": status, "origin": "user"}
+	sentAt := time.Now().UnixMilli()
 	if err := callWebInput(ctx, owner.client, "thread/goal/set", params, &reply); err != nil {
 		return nil, err
 	}
@@ -195,7 +199,11 @@ func (w *WebChat) deliverGoal(ctx context.Context, owner *webInputOwner, selecte
 	}
 	w.rememberAccount(p.Thread, owner.web.account)
 	if !extraInput {
-		return map[string]any{"thread_id": p.Thread, "mode": "goal", "status": "accepted"}, nil
+		result := map[string]any{"thread_id": p.Thread, "mode": "goal", "status": "accepted"}
+		if err := w.recordWebGoalInput(p.Thread, request, objective, sentAt); err != nil {
+			result["goal_history_unconfirmed"] = true
+		}
+		return result, nil
 	}
 	result, err := w.deliverWebInput(ctx, owner, selected, request, p)
 	if err != nil {

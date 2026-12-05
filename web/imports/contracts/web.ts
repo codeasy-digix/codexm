@@ -80,7 +80,7 @@ export type QueuedInput = {
   account?: string;
   owned?: boolean;
   gui?: boolean;
-  state?: "pending" | "sending" | "running" | "blocked" | "held";
+  state?: "pending" | "sending" | "running" | "blocked" | "held" | "paused";
   detail?: string;
   continuation?: boolean;
   skills?: ChatSkill[];
@@ -94,6 +94,7 @@ export type ChatHistory = ChatHistoryPage & {
   queue: QueuedInput[];
   queuePause?: string;
   queueOnlyPaused?: boolean;
+  stoppedTurn?: { id?: string; token: string } | null;
   pending: PendingRequest[];
   relayedInputs?: RelayedInput[] | null;
   delivery?: { state: "ready" | "waiting" | "idle" | "unavailable" | "relay"; turnId?: string; gui?: boolean } | null;

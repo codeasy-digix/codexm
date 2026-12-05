@@ -431,6 +431,8 @@ button:hover { background: var(--hover); }
 .queue-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; background: var(--panel); border: 1px solid var(--line); }
 .queue-entry .queue-actions { flex-wrap: nowrap; }
 .queue-entry .queue-actions button { white-space: nowrap; padding: 3px 7px; }
+.queue-entry .queue-actions .queue-item-toggle { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 50%; color: var(--accent); }
+.queue-entry-content > .text-button { display: block; padding-inline: 0; }
 .queue-preview .queue-entry p { background: transparent; }
 .queue-entry-meta { display: flex; gap: 5px; flex-wrap: wrap; align-items: baseline; margin-bottom: 6px; }
 .queue-entry-meta span, .queue-entry-meta small { padding: 1px 5px; border-radius: 5px; background: var(--surface); }

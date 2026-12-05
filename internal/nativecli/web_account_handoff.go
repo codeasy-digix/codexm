@@ -48,13 +48,15 @@ func (w *WebChat) interruptWebThread(ctx context.Context, operation string, p we
 	if len(turns) != 1 || turns[0].ID != p.Turn {
 		return nil, errWebNoActiveTurn
 	}
-	// Set the durable barrier under the same lock used for enqueue and the
-	// worker, before the native turn can become idle.
-	if err := config.AtomicWrite(w.queuePausePath(p.Thread), []byte(operation), 0600); err != nil {
+	pause, err := w.pauseWaitingQueueForStop(ctx, owner.client, p.Thread, operation)
+	if err != nil {
 		return nil, err
 	}
 	interrupted := turns[0].Status == "inProgress"
 	if interrupted {
+		if err := w.saveStoppedTurn(p.Thread, webStoppedTurn{ID: p.Turn, Token: operation}); err != nil {
+			return nil, err
+		}
 		goal, err := pauseWebGoalForStop(ctx, owner.client, p.Thread)
 		if err != nil {
 			return nil, err
@@ -66,7 +68,34 @@ func (w *WebChat) interruptWebThread(ctx context.Context, operation string, p we
 			return nil, err
 		}
 	}
-	return map[string]any{"thread_id": p.Thread, "interrupted": interrupted, "queue_pause": operation}, nil
+	return map[string]any{"thread_id": p.Thread, "interrupted": interrupted, "queue_pause": pause, "stop_token": operation}, nil
+}
+
+func (w *WebChat) pauseWaitingQueueForStop(ctx context.Context, client *cr.Client, id, operation string) (string, error) {
+	pause, err := w.readQueuePause(id)
+	if err != nil {
+		return "", err
+	}
+	owned, err := w.readOwnedQueue(id)
+	if err != nil {
+		return "", err
+	}
+	native, err := readWebQueue(ctx, client, id)
+	if err != nil {
+		return "", err
+	}
+	if len(native.Data) == 0 && !slices.ContainsFunc(owned, func(input webQueuedInput) bool {
+		return input.ResumeFrom == "" && input.State == "pending"
+	}) && pause == "" {
+		return "", nil
+	}
+	// Write the barrier before the native turn can become idle. Keep a
+	// deliberate queue-only pause separate from the stopped turn.
+	marker := operation
+	if strings.HasPrefix(pause, queueOnlyPausePrefix) {
+		marker = queueOnlyPause(operation)
+	}
+	return marker, config.AtomicWrite(w.queuePausePath(id), []byte(marker), 0600)
 }
 
 func pauseWebGoalForStop(ctx context.Context, client *cr.Client, id string) (*jobs.Goal, error) {

@@ -66,7 +66,10 @@ func (w *WebChat) changeQueue(ctx context.Context, c *webConnection, method stri
 		return nil, errors.New("이 채팅은 GUI 메시지 중계 전용입니다.")
 	}
 	if w.webOnly && strings.HasPrefix(p.Queued, webQueueID) {
-		return w.changeOwnedQueue(method, p)
+		return w.changeOwnedQueue(ctx, c, method, p)
+	}
+	if p.Mode != "" || p.SwitchAccount {
+		return nil, errors.New("CodexM에서 관리하는 대기 입력만 이 방법으로 변경할 수 있습니다.")
 	}
 	if !threadID.MatchString(p.Queued) || p.ExpectedText == nil {
 		return nil, errors.New("대기열에서 변경할 메시지를 선택해 주세요.")

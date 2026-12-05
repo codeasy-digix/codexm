@@ -729,6 +729,30 @@ test("the composer keeps uploaded files across reload and submits them to the of
   await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
 });
 
+test("a goal submitted during an active turn appears as a user message", async ({ page }) => {
+  await openFixture(page);
+  await page.getByRole("button", { name: "새 채팅", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "채팅 만들기", exact: true }).click();
+  await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
+  const input = page.getByRole("textbox", { name: "메시지", exact: true });
+  const run = page.getByRole("button", { name: "즉시 실행", exact: true });
+  const stop = page.getByRole("button", { name: "현재 턴 중지", exact: true });
+  await input.fill("GUI_FIXTURE_ACTIVE_BROWSER_GOAL_INPUT");
+  await run.click();
+  await expect(stop).toBeEnabled();
+  const goal = "/goal 같은 채팅에서 목표를 등록하는 시험";
+  await input.fill(goal);
+  await run.click();
+  const message = page.locator(".user-message").getByText(goal, { exact: true });
+  await expect(message).toHaveCount(1);
+  await expect(stop).toBeEnabled();
+  await page.reload();
+  await expect(message).toHaveCount(1);
+  await expect(stop).toBeEnabled();
+  await stop.click();
+  await expect(stop).toHaveCount(0);
+});
+
 test("stopping a chat with no waiting input leaves the queue empty and the run button resumes the same chat", async ({ page }) => {
   await openFixture(page);
   await page.getByRole("button", { name: "새 채팅", exact: true }).click();
@@ -743,7 +767,7 @@ test("stopping a chat with no waiting input leaves the queue empty and the run b
   await expect(stop).toBeEnabled();
   await stop.click();
   await expect(run).toHaveAttribute("title", "중단한 작업 이어가기");
-  await expect(page.getByRole("button", { name: "대기열 재개", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "전체 대기열 재개", exact: true })).toHaveCount(0);
   await expect(page.locator(".queue-entry")).toHaveCount(0);
 
   await expect(input).toHaveValue("");
@@ -759,6 +783,11 @@ test("stopping a chat with no waiting input leaves the queue empty and the run b
   await expect(page.locator(".queue-entry")).toHaveCount(0);
   await stop.click();
   await expect(run).toHaveAttribute("title", "중단한 작업 이어가기");
+  await input.fill("새 입력은 중지한 빈 대기열의 상태를 물려받지 않습니다");
+  await page.getByRole("button", { name: "큐에 추가", exact: true }).click();
+  await expect(page.locator(".user-message").getByText("새 입력은 중지한 빈 대기열의 상태를 물려받지 않습니다", { exact: true })).toBeVisible();
+  await expect(page.locator(".queue-pause-status")).toHaveCount(0);
+  await expect(page).toHaveURL(address);
 });
 
 test("an account change only takes effect when a chat input is submitted", async ({ page }) => {
@@ -868,8 +897,8 @@ test("an account change only takes effect when a chat input is submitted", async
   await expect(page.locator(".user-message").getByText(queueMessage, { exact: true })).toHaveCount(0);
   const queue = page.locator(".queue-preview");
   const summary = queue.locator(":scope > summary");
-  const pauseQueue = queue.getByRole("button", { name: "대기열 일시정지", exact: true });
-  const resumeQueue = queue.getByRole("button", { name: "대기열 재개", exact: true });
+  const pauseQueue = queue.getByRole("button", { name: "전체 대기열 일시정지", exact: true });
+  const resumeQueue = queue.getByRole("button", { name: "전체 대기열 재개", exact: true });
   const stop = page.getByRole("button", { name: "현재 턴 중지", exact: true });
   await expect(pauseQueue).toHaveCount(0);
   await expect(queue.getByRole("button", { name: "삭제", exact: true })).toHaveCount(0);
@@ -879,6 +908,12 @@ test("an account change only takes effect when a chat input is submitted", async
   const queued = queue.locator(".queue-entry").filter({ has: page.getByRole("button", { name: "수정", exact: true }) });
   await expect(queued).toContainText("first-browser-login");
   await expect(queued.getByRole("button", { name: "삭제", exact: true })).toBeVisible();
+  const pauseInput = queued.getByRole("button", { name: "이 입력 일시정지", exact: true });
+  const resumeInput = queued.getByRole("button", { name: "이 입력 재개", exact: true });
+  await pauseInput.click();
+  await expect(resumeInput).toBeVisible();
+  await expect(queue.locator(".queue-pause-status")).toHaveCount(0);
+  await expect(continuation).toContainText("진행 중");
   await expect(pauseQueue).toHaveCSS("border-radius", "50%");
   const [rowBounds, buttonBounds] = await Promise.all([summary.boundingBox(), pauseQueue.boundingBox()]);
   expect(buttonBounds!.y).toBeGreaterThanOrEqual(rowBounds!.y);
@@ -901,6 +936,9 @@ test("an account change only takes effect when a chat input is submitted", async
   await page.getByRole("button", { name: "초안 버리기", exact: true }).click();
   await resumeQueue.click();
   await expect(pauseQueue).toBeVisible();
+  await expect(resumeInput).toBeVisible();
+  await resumeInput.click();
+  await expect(pauseInput).toBeVisible();
   await expect(stop).toBeEnabled();
 
   await stop.click();
