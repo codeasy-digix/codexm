@@ -94,6 +94,8 @@ export function mutationUnconfirmed(message: string) {
 let subscription: Meteor.SubscriptionHandle | undefined;
 let authEpoch = 0;
 let checking: Promise<void> | undefined;
+type TicketReply = { ticket?: string; principal?: string; admin?: boolean; historyScope?: string; password?: boolean; error?: string };
+let ticketCheck: { startedAt: number; result: Promise<TicketReply | null> } | undefined;
 let authRetry: ReturnType<typeof setTimeout> | undefined;
 let retryDelay = 1000;
 const renewalInterval = 24 * 60 * 60 * 1000;
@@ -103,6 +105,7 @@ let renewing = false;
 function resetConnection() {
   authEpoch++;
   checking = undefined;
+  ticketCheck = undefined;
   clearTimeout(authRetry);
   retryDelay = 1000;
   renewAt = 0;
@@ -145,6 +148,43 @@ function authPost(endpoint: string, data: Record<string, string> = {}) {
   });
 }
 
+async function readLoginMode(epoch: number) {
+  try {
+    const mode = await fetch("/auth/mode", { signal: AbortSignal.timeout(12_000) });
+    if (!mode.ok) return;
+    const { password } = await mode.json();
+    if (epoch === authEpoch && access.status === "anonymous") setAccess("anonymous", access.message, password !== false);
+  } catch { /* Keep the login form available while the settings endpoint recovers. */ }
+}
+
+function checkTicket(message?: string) {
+  // The server issues a 30-second, single-use ticket. A long socket wait
+  // needs a fresh one even if the HTTP request has already succeeded.
+  if (ticketCheck && Date.now() - ticketCheck.startedAt < 20_000) return ticketCheck.result;
+  const epoch = authEpoch;
+  const result = (async () => {
+    const response = await authPost("ticket");
+    const data: TicketReply = await response.json().catch(() => ({}));
+    if (epoch !== authEpoch) return null;
+    if (response.status === 401) {
+      const historyScope = access.historyScope;
+      subscription?.stop();
+      subscription = undefined;
+      clearView();
+      setAccess("anonymous", message || "로그인이 필요합니다.", data.password);
+      void forgetBrowserHistory(historyScope);
+      // Compatibility with older servers that returned the mode separately.
+      if (typeof data.password !== "boolean") void readLoginMode(epoch);
+      return null;
+    }
+    if (!response.ok) throw new Error(data.error || "로그인 상태를 확인하지 못했습니다.");
+    return data;
+  })();
+  ticketCheck = { startedAt: Date.now(), result };
+  void result.catch(() => { if (ticketCheck?.result === result) ticketCheck = undefined; });
+  return result;
+}
+
 async function renewVisibleSession() {
   if (document.visibilityState !== "visible" || !connectionAvailable() || renewing || Date.now() < renewAt) return;
   const epoch = authEpoch;
@@ -161,34 +201,18 @@ async function renewVisibleSession() {
 
 // LocalAuth uses the existing HttpOnly cookie and a one-time DDP ticket.
 export function authenticate(message?: string): Promise<void> {
-  if (!Meteor.status().connected) return Promise.resolve();
   if (checking) return checking;
+  const ticket = checkTicket(message);
+  if (!Meteor.status().connected) return Promise.resolve();
+  ticketCheck = undefined;
   const epoch = authEpoch;
   clearTimeout(authRetry);
   connecting();
   checking = (async () => {
     try {
-      const response = await authPost("ticket");
-      if (epoch !== authEpoch) return;
-      if (response.status === 401) {
-        const historyScope = access.historyScope;
-        subscription?.stop();
-        subscription = undefined;
-        clearView();
-        setAccess("anonymous", message || "로그인이 필요합니다.");
-        void forgetBrowserHistory(historyScope);
-        try {
-          const mode = await fetch("/auth/mode", { signal: AbortSignal.timeout(12_000) });
-          if (mode.ok && epoch === authEpoch && access.status === "anonymous") {
-            const { password } = await mode.json();
-            if (epoch === authEpoch && access.status === "anonymous") setAccess("anonymous", access.message, password !== false);
-          }
-        } catch { /* Keep the login form available while the settings endpoint recovers. */ }
-        return;
-      }
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error);
-      if (epoch !== authEpoch) return;
+      const data = await ticket;
+      if (!data || epoch !== authEpoch || !Meteor.status().connected) return;
+      if (typeof data.ticket !== "string" || typeof data.principal !== "string") throw new Error("웹 접속 인증을 확인하지 못했습니다.");
       await method("codexm.authenticate", [data.ticket]);
       if (epoch !== authEpoch || !Meteor.status().connected) return;
       subscription?.stop();
@@ -216,6 +240,9 @@ export function authenticate(message?: string): Promise<void> {
 async function openSession(endpoint: "exchange" | "login", input: Record<string, string>) {
   const response = await authPost(endpoint, input);
   if (!response.ok) throw new Error((await response.json()).error);
+  // A new cookie must never reuse the result or ticket from the previous one.
+  resetConnection();
+  setAccess("checking");
 }
 
 export async function exchange(token: string) {
@@ -272,6 +299,7 @@ async function startAccess() {
     } else {
       resetConnection();
       connecting();
+      if (access.status !== "anonymous") void checkTicket(message);
     }
   });
   window.addEventListener("online", reconnect);

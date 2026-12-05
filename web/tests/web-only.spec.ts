@@ -48,6 +48,63 @@ async function clickNotification(page: Page, path: string) {
   expect(delivered).toBe(true);
 }
 
+test("the browser checks its saved session while the socket is still connecting", async ({ context, page }) => {
+  async function holdConnection(target: Page) {
+    const pending: Array<() => void> = [];
+    let released = false;
+    await target.routeWebSocket(address => address.pathname.endsWith("/websocket"), socket => {
+      const server = socket.connectToServer();
+      socket.onMessage(frame => {
+        if (released) server.send(frame);
+        else pending.push(() => server.send(frame));
+      });
+    });
+    return { held: () => pending.length > 0,
+      release() { released = true; pending.splice(0).forEach(send => send()); } };
+  }
+
+  const returningSocket = await holdConnection(page);
+  let savedTicketReads = 0;
+  page.on("request", request => { if (new URL(request.url()).pathname === "/auth/ticket") savedTicketReads++; });
+  const savedTicket = page.waitForResponse("**/auth/ticket");
+  await openFixture(page);
+  await expect.poll(returningSocket.held).toBe(true);
+  expect((await savedTicket).status()).toBe(200);
+  await expect(page.getByText("로그인 상태를 확인하고 있습니다…", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("채팅 검색")).toHaveCount(0);
+  await expect(page.getByLabel("로컬 접속 코드", { exact: true })).toHaveCount(0);
+  returningSocket.release();
+  await expect(page.getByLabel("채팅 검색")).toBeVisible();
+  expect(savedTicketReads).toBe(1);
+
+  await page.close();
+  await context.clearCookies();
+  const first = await context.newPage();
+  const firstSocket = await holdConnection(first);
+  let extraModeReads = 0;
+  first.on("request", request => { if (new URL(request.url()).pathname === "/auth/mode") extraModeReads++; });
+  const noCookie = first.waitForResponse("**/auth/ticket");
+  await first.goto(url!);
+  await expect.poll(firstSocket.held).toBe(true);
+  expect((await noCookie).status()).toBe(401);
+  const code = first.getByLabel("로컬 접속 코드", { exact: true });
+  await expect(code).toBeVisible();
+
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
+    stdio: "pipe", env: { ...process.env, HOME: config.home },
+  });
+  await code.fill(readFileSync(join(config.state, "access"), "utf8").trim());
+  const newTicket = first.waitForResponse(response => new URL(response.url()).pathname === "/auth/ticket" && response.status() === 200);
+  await first.getByRole("button", { name: "연결", exact: true }).click();
+  await newTicket;
+  await expect(code).toHaveCount(0);
+  await expect(first.getByLabel("채팅 검색")).toHaveCount(0);
+  firstSocket.release();
+  await expect(first.getByLabel("채팅 검색")).toBeVisible();
+  expect(extraModeReads).toBe(0);
+});
+
 test("returning to the site restores the last chat and links and notifications take priority", async ({ context, page }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   execFileSync(binary!, ["--config", config.config, "web", "--no-open"], {
@@ -744,6 +801,7 @@ test("an account change only takes effect when a chat input is submitted", async
   const draftAddress = page.url();
   const thread = new URL(draftAddress).pathname.split("/").at(-1)!;
   const input = page.locator(".composer textarea");
+  const model = page.getByRole("combobox", { name: "모델", exact: true });
   const executionAccount = () => page.evaluate(threadId => new Promise<string | undefined>((resolve, reject) => {
     (window as any).Meteor.apply("codexm.call", ["web.history", { thread_id: threadId, account: "first-browser-login" }, ""],
       { noRetry: true }, (error: Error | null, history: { executionAccount?: string }) => {
@@ -793,6 +851,7 @@ test("an account change only takes effect when a chat input is submitted", async
   await account.selectOption("second-browser-login");
   await expect(input).toHaveValue("계정 B에서 실행할 지시");
   await expect.poll(executionAccount).toBe("first-browser-login");
+  await expect(model).toBeEnabled();
   await input.press("Enter");
   await expect.poll(executionAccount).toBe("second-browser-login");
   await expect(page).toHaveURL(draftAddress);
@@ -800,6 +859,7 @@ test("an account change only takes effect when a chat input is submitted", async
   const queueMessage = "이전 작업이 끝난 뒤 실행할 대기 입력";
   await account.selectOption("first-browser-login");
   await input.fill(queueMessage);
+  await expect(model).toBeEnabled();
   holdMode = "queue";
   await input.press("ControlOrMeta+Enter");
   await checkLocked(queueMessage, "큐에 추가 중…");

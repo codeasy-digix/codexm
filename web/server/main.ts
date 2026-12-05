@@ -234,9 +234,14 @@ async function body(req: import("node:http").IncomingMessage) {
       }
     } catch (error) {
       const code = error instanceof LoginError ? error.status : 401;
+      let password: boolean | undefined;
+      if (code === 401 && req.url === "/auth/ticket") {
+        try { password = auth.secure || auth.passwordEnabled(); }
+        catch { /* Keep the original session error if the login file is unavailable. */ }
+      }
       if (code === 429) res.setHeader("Retry-After", "60");
       res.writeHead(code);
-      res.end(JSON.stringify({ error: error instanceof SyntaxError ? "잘못된 요청입니다." : (error as Error).message }));
+      res.end(JSON.stringify({ error: error instanceof SyntaxError ? "잘못된 요청입니다." : (error as Error).message, password }));
     }
   },
 );
