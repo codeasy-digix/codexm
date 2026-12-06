@@ -32,9 +32,13 @@ test("compatible choices keep the chat effort, and unavailable options fall back
   ];
   const selection = { ...inheritTurnSelection, model: "original", fast: true };
   const compatible = resolveTurnSelection(chat, models, selection);
+  assert.equal(compatible.inheritedModel?.model, "original");
+  assert.equal(compatible.compatibleInheritedEffort, "high");
   assert.equal(compatible.effort, "high");
   assert.equal(compatible.fast, true);
   const other = resolveTurnSelection(chat, [{ ...models[1], isDefault: true }], selection);
+  assert.equal(other.inheritedModel?.model, "other");
+  assert.equal(other.compatibleInheritedEffort, "medium");
   assert.equal(other.selectedModel?.model, "other");
   assert.equal(other.modelFallback, true);
   assert.equal(other.inheritedEffort, "high");

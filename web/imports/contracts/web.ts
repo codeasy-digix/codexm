@@ -222,6 +222,8 @@ export function resolveTurnSelection(chat: ChatThread, models: ChatModel[], sele
   const effort = selectedModel && !compatibleEffort ? defaultEffort : preferredEffort;
   const fast = selection.fast && selectedModel?.fast === true;
   return { chatModel, selectedModel, efforts, inheritedEffort, effort, fast,
+    inheritedModel: chatModel ?? accountModel,
+    compatibleInheritedEffort: inheritedEffort && efforts.includes(inheritedEffort) ? inheritedEffort : defaultEffort,
     modelFallback: !!selectedModel && !preferredModel,
     effortFallback: !!selectedModel && !compatibleEffort,
     fastFallback: !!selectedModel && selection.fast && !fast };

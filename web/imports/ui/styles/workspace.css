@@ -230,7 +230,7 @@ button:hover { background: var(--hover); }
 .reset-credit-confirm { padding: 12px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--surface); }
 .reset-credit-confirm .button-row { margin-top: 10px; }
 .usage-result { color: var(--accent); margin-top: 12px; }
-.turn-picker { position: relative; display: grid; min-width: 0; }
+.turn-picker { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .turn-picker select { appearance: none; }
 .turn-picker-value {
   position: absolute;
@@ -256,6 +256,48 @@ button:hover { background: var(--hover); }
   transform: translateY(-2px) rotate(45deg);
 }
 .turn-picker select:disabled + .turn-picker-value { color: var(--muted); }
+@supports (appearance: base-select) and selector(::picker(select)) {
+  .turn-picker select, .turn-picker select::picker(select) { appearance: base-select; }
+  .turn-picker select { overflow: hidden; }
+  .turn-picker select::picker(select) {
+    min-inline-size: min(210px, calc(100vw - 24px));
+    max-inline-size: min(290px, calc(100vw - 24px));
+    max-block-size: min(55dvh, 360px);
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid var(--field-line);
+    border-radius: 10px;
+    background: var(--panel);
+    color: inherit;
+    box-shadow: 0 4px 16px #0002;
+    overflow: auto;
+  }
+  .turn-picker option {
+    display: flex;
+    align-items: baseline;
+    gap: 7px;
+    min-block-size: 32px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 13px;
+  }
+  .turn-picker option[hidden] { display: none; }
+  .turn-picker option:checked { background: var(--row-current); }
+  .turn-picker option:is(:focus-visible, :hover) { background: var(--hover); }
+  .turn-option-main {
+    display: flex;
+    flex: 1;
+    flex-wrap: wrap;
+    align-items: baseline;
+    min-inline-size: 0;
+    gap: 2px 7px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .turn-option-main > * { min-inline-size: 0; }
+  .turn-option-default, .turn-option-shortcut { color: var(--muted); font-size: 10px; }
+  .turn-option-default { flex: none; }
+}
 .fast-toggle {
   height: var(--header-control-height);
   width: 54px;

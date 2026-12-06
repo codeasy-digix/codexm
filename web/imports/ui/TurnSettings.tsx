@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { effortLabel, inheritTurnSelection, resolveTurnSelection, type ChatModel, type ChatThread, type TurnSelection } from "../contracts/web";
+import { HeaderPicker } from "./HeaderPicker";
 import { shortcutFromEvent, shortcutLabel, type ChatShortcuts } from "./chat-shortcuts";
 
 export function TurnSettings({ chat, models, loading, modelError, retryModels, selection, onSelectionChange, shortcuts, shortcutsEnabled, deferred }: {
@@ -15,9 +16,8 @@ export function TurnSettings({ chat, models, loading, modelError, retryModels, s
   deferred: boolean;
 }) {
   const [error, setError] = useState("");
-  const { chatModel, selectedModel, efforts, inheritedEffort, effort, fast, modelFallback, effortFallback, fastFallback } =
+  const { inheritedModel, compatibleInheritedEffort, selectedModel, efforts, effort, fast, fastFallback } =
     resolveTurnSelection(chat, models, selection);
-  const inheritedModel = chatModel?.displayName || chatModel?.model || chat.model;
   const fastAvailable = selectedModel?.fast === true;
   const fastOn = selectedModel ? fast : selection.fast;
 
@@ -63,61 +63,28 @@ export function TurnSettings({ chat, models, loading, modelError, retryModels, s
     return keys.map(([shortcut]) => shortcutLabel(shortcut)).join(", ");
   }
 
-  const modelOptions: TurnOption[] = [{
-    value: "", text: inheritedModel ? `${inheritedModel} (채팅 설정)` : loading ? "불러오는 중…" : "채팅 설정",
-  }];
-  if (selection.model && !selectedModel) modelOptions.push({
-    value: selection.model, text: selection.model + (loading ? "" : " (선택 불가)"),
-  });
-  modelOptions.push(...models.map(model => ({
-    value: model.model, text: (model.displayName || model.model) + (modelFallback && model === selectedModel ? " (계정 기본)" : ""),
+  const modelOptions = models.map(model => ({
+    value: model.model, text: model.displayName || model.model, isDefault: model.model === inheritedModel?.model,
     shortcut: bindingHint("model", model.model),
-  })));
-
-  const inheritedEffortLabel = selectedModel && inheritedEffort && !efforts.includes(inheritedEffort) ? "지원 안 함" : "채팅 설정";
-  const effortOptions: TurnOption[] = [{
-    value: "", text: effortFallback && !effort ? "모델 기본 설정" :
-      inheritedEffort ? `${effortLabel(inheritedEffort)} (${inheritedEffortLabel})` : "채팅 설정",
-  }];
-  if (selection.effort && !selectedModel) effortOptions.push({
-    value: selection.effort, text: effortLabel(selection.effort) + (loading ? "" : " (선택 불가)"),
-  });
-  effortOptions.push(...efforts.map(value => ({
-    value, text: effortLabel(value) + (effortFallback && value === effort ? " (모델 기본)" : ""),
+  }));
+  const effortOptions = efforts.map(value => ({
+    value, text: effortLabel(value), isDefault: value === compatibleInheritedEffort,
     shortcut: bindingHint("effort", value),
-  })));
+  }));
 
   return <>
-    <TurnPicker label="모델" value={modelFallback && selectedModel ? selectedModel.model : selection.model}
-      options={modelOptions} onChange={pickModel} disabled={!models.length} />
+    <HeaderPicker label="모델" value={selectedModel?.model ?? ""} options={modelOptions} disabled={!models.length}
+      placeholder={loading ? "불러오는 중…" : selection.model || chat.model || "모델"}
+      onChange={value => pickModel(value === inheritedModel?.model ? "" : value)} />
     <button type="button" className="fast-toggle" aria-label="Fast 모드" aria-pressed={fastOn}
       disabled={!fastAvailable} title={fastAvailable ? "다음 CodexM 턴의 Fast 모드" :
         fastFallback ? "이 모델은 표준 속도로 실행합니다." : "이 모델에서 Fast를 사용할 수 없습니다."}
       onClick={() => onSelectionChange({ fast: !selection.fast })}>Fast {fastOn ? "On" : "Off"}</button>
-    <TurnPicker label="Reasoning effort" value={effortFallback ? effort ?? "" : selection.effort} options={effortOptions} onChange={pickEffort}
-      disabled={!efforts.length && !selection.effort} />
+    <HeaderPicker label="Reasoning effort" value={effort ?? ""} options={effortOptions} disabled={!efforts.length}
+      placeholder={effort ? effortLabel(effort) : "Effort"}
+      onChange={value => pickEffort(value === compatibleInheritedEffort ? "" : value)} />
     {error && <p className="turn-settings-note inline-error" role="alert">{error}</p>}
     {modelError && <p className="turn-settings-note" role="status">모델 목록을 불러오지 못했습니다. <button type="button" className="text-button" onClick={retryModels}>다시 시도</button></p>}
     {deferred && (selection.model || selection.effort || selection.fast) && <p className="turn-settings-note">선택한 실행 설정은 CodexM의 다음 새 턴에 적용됩니다.</p>}
   </>;
-}
-
-type TurnOption = { value: string; text: string; shortcut?: string };
-
-function TurnPicker({ label, value, options, onChange, disabled }: {
-  label: string;
-  value: string;
-  options: TurnOption[];
-  onChange: (value: string) => void;
-  disabled: boolean;
-}) {
-  return <span className="turn-picker">
-    <select aria-label={label} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
-      {options.map(option => <option key={option.value} value={option.value}>
-        {option.shortcut ? `${option.text} · ${option.shortcut}` : option.text}
-      </option>)}
-    </select>
-    {/* Keep the native menu and keyboard handling with a separate closed label. */}
-    <span className="turn-picker-value" aria-hidden="true"><span>{options.find(option => option.value === value)?.text}</span></span>
-  </span>;
 }

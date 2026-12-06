@@ -10,6 +10,7 @@ import { ChatFiles, useChatFiles } from "./ChatFiles";
 import { ChatRequest } from "./ChatRequest";
 import { Composer } from "./Composer";
 import { GUIQuitDialog } from "./GUIQuitDialog";
+import { HeaderPicker } from "./HeaderPicker";
 import { Modal } from "./Modal";
 import { TurnSettings } from "./TurnSettings";
 import { readChatShortcuts } from "./chat-shortcuts";
@@ -81,6 +82,12 @@ export function App() {
   const chatAccount = selected?.account && accounts.some(candidate => candidate.name === selected.account) ? selected.account : "default";
   const account = access.admin ? settings.account || chatAccount : "default";
   const accountAvailable = account === "default" || accounts.some(candidate => candidate.name === account);
+  const defaultAccountOption = accounts.find(candidate => candidate.name === defaultAccount)?.name ?? "default";
+  const accountOptions = accounts.map(({ name }) => ({ value: name, text: name, isDefault: name === defaultAccountOption, disabled: false }));
+  if (defaultAccountOption === "default") {
+    accountOptions.push({ value: "default", text: defaultAccount || "기본 계정", isDefault: true, disabled: false });
+  }
+  if (!accountAvailable) accountOptions.push({ value: account, text: `${account} (선택 불가)`, isDefault: false, disabled: true });
   const readAccount = accountAvailable ? account : chatAccount;
   const projects=[...(catalog?.projects||[]),...(catalog?.otherProjects||[])];
   const selectedProject = projects.find(p => p.id === project);
@@ -421,12 +428,10 @@ export function App() {
               {accountAvailable && (!threadId || selected) && <AccountLimits
                 key={account + ":" + (account === "default" ? defaultLabel : "")}
                 account={account} label={account === "default" ? defaultLabel : account} online={access.online} />}
-              <select className="account-select" aria-label="이번에 사용할 계정" title={account === "default" ? defaultLabel : account}
-                value={account} disabled={!settingsLoaded || !!threadId && !selected} onChange={e => changeChatSettings({ account: e.target.value })}>
-                <option value="default">{defaultLabel}</option>
-                {!accountAvailable && <option value={account}>{account} (선택 불가)</option>}
-                {accounts.map(a=><option key={a.name} value={a.name}>{a.name}</option>)}
-              </select>
+              <HeaderPicker className="account-select" label="이번에 사용할 계정"
+                value={account === "default" ? defaultAccountOption : account} options={accountOptions}
+                disabled={!settingsLoaded || !!threadId && !selected}
+                onChange={value => changeChatSettings({ account: value })} />
             </div>
           </div>}
           {chat && !isArchived && <TurnSettings

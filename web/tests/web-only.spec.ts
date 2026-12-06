@@ -313,7 +313,7 @@ test("mobile rotation preserves the visible message and the jump button returns 
   }
 });
 
-test("Fast toggles the requested speed inside one mobile model row", async ({ browser }) => {
+test("mobile header pickers show inline defaults, wrap long shortcuts, and preserve Fast", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 320, height: 700 }, isMobile: true, hasTouch: true });
   try {
     const page = await context.newPage();
@@ -322,6 +322,7 @@ test("Fast toggles the requested speed inside one mobile model row", async ({ br
     await page.getByRole("button", { name: "새 채팅", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "채팅 만들기", exact: true }).click();
     await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
+    const account = page.getByRole("combobox", { name: "이번에 사용할 계정", exact: true });
     const model = page.getByRole("combobox", { name: "모델", exact: true });
     const effort = page.getByRole("combobox", { name: "Reasoning effort", exact: true });
     const fast = page.getByRole("button", { name: "Fast 모드", exact: true });
@@ -333,10 +334,19 @@ test("Fast toggles the requested speed inside one mobile model row", async ({ br
     expect(fastModel).toBeDefined();
     await page.evaluate(({ key, model }) => localStorage.setItem(key, JSON.stringify({
       "Alt+Shift+KeyM": { kind: "model", value: model },
+      "Control+Alt+Shift+PageDown": { kind: "model", value: model },
+      "Control+Alt+Shift+Backspace": { kind: "model", value: model },
+      "Meta+Control+Alt+Shift+End": { kind: "model", value: model },
       "Alt+Shift+KeyE": { kind: "effort", value: "high" },
     })), { key: chatShortcutStorageKey, model: fastModel!.model });
     await page.reload();
     await expect(model).toBeEnabled();
+    for (const picker of [account, model, effort]) {
+      await expect(picker.locator(".turn-option-default")).toHaveText("Default");
+      await expect(picker.locator('option[value=""]')).toHaveCount(0);
+    }
+    expect(await model.locator("option").evaluateAll(options => options.map(item => (item as HTMLOptionElement).value)))
+      .toEqual(available.map(item => item.model));
     await page.keyboard.press("Alt+Shift+KeyM");
     await expect(model).toHaveValue(fastModel!.model);
     await expect(effort).toBeEnabled();
@@ -344,7 +354,8 @@ test("Fast toggles the requested speed inside one mobile model row", async ({ br
     await expect(effort).toHaveValue("high");
     const modelName = fastModel!.displayName || fastModel!.model;
     for (const [picker, text, shortcut] of [[model, modelName, "Alt+⇧+M"], [effort, "High", "Alt+⇧+E"]] as const) {
-      await expect(picker.locator("option:checked")).toHaveText(`${text} · ${shortcut}`);
+      await expect(picker.locator("option:checked .turn-option-main > span")).toHaveText(text);
+      await expect(picker.locator("option:checked .turn-option-shortcut")).toContainText(shortcut);
       const closed = picker.locator("+ .turn-picker-value");
       await expect(closed).toBeVisible();
       await expect(closed).toHaveText(text);
@@ -357,9 +368,26 @@ test("Fast toggles the requested speed inside one mobile model row", async ({ br
       const [modelBox, fastBox, effortBox] = await Promise.all([model.boundingBox(), fast.boundingBox(), effort.boundingBox()]);
       expect(modelBox!.y).toBeCloseTo(fastBox!.y, 0);
       expect(effortBox!.y).toBeCloseTo(fastBox!.y, 0);
+      expect(modelBox!.x + modelBox!.width).toBeLessThanOrEqual(fastBox!.x);
       expect(effortBox!.x + effortBox!.width).toBeLessThanOrEqual(width);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     }
+    await page.setViewportSize({ width: 320, height: 700 });
+    await model.click();
+    await expect(model).toHaveCSS("appearance", "base-select");
+    await expect(model.locator("option:checked .turn-option-shortcut")).toBeVisible();
+    const [optionName, longHint, badge] = await Promise.all([
+      model.locator("option:checked .turn-option-main > span").boundingBox(),
+      model.locator("option:checked .turn-option-shortcut").boundingBox(),
+      model.locator(".turn-option-default").boundingBox(),
+    ]);
+    expect(longHint!.y).toBeGreaterThanOrEqual(optionName!.y + optionName!.height);
+    expect(await model.locator("option:checked .turn-option-shortcut").evaluate(hint =>
+      hint.scrollWidth <= hint.clientWidth)).toBe(true);
+    expect(badge!.x + badge!.width).toBeLessThanOrEqual(320);
+    await model.press("Escape");
+    await expect(model.locator(":scope:open")).toHaveCount(0);
+    await expect(model).toHaveValue(fastModel!.model);
     await page.evaluate(() => {
       const app = window as any;
       const apply = app.Meteor.apply;
@@ -818,7 +846,8 @@ test("an account change only takes effect when a chat input is submitted", async
   await page.getByLabel("로컬 접속 코드", { exact: true }).fill(readFileSync(join(config.state, "access"), "utf8").trim());
   await page.getByRole("button", { name: "연결", exact: true }).click();
   const account = page.getByRole("combobox", { name: "이번에 사용할 계정" });
-  await expect(account).toHaveValue("default");
+  await expect(account).toHaveValue("first-browser-login");
+  await expect(account.locator("option:checked .turn-option-default")).toHaveText("Default");
   const quit = page.locator(".sidebar .brand").getByRole("button", { name: "GUI 종료", exact: true });
   await expect(quit).toHaveCount(process.platform === "darwin" ? 1 : 0);
   await page.getByRole("button", { name: "새 채팅", exact: true }).click();
@@ -1286,7 +1315,9 @@ test("usage bars open a mobile schedule and redeem only the confirmed coupon", a
       }, 5);
     });
     await openFixture(page);
-    await page.getByRole("combobox", { name: "이번에 사용할 계정", exact: true }).selectOption("first-browser-login");
+    const account = page.getByRole("combobox", { name: "이번에 사용할 계정", exact: true });
+    await account.selectOption("second-browser-login");
+    await account.selectOption("first-browser-login");
     const chart = page.getByRole("button", { name: "사용량 및 리셋 쿠폰", exact: true });
     await expect(chart).toContainText("21%");
     await chart.tap();

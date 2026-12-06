@@ -93,7 +93,7 @@ test("the sidebar confirms GUI quit each time and the account dropdown marks the
       if (args[0] === "web.catalog") {
         return apply.call(this, method, args, options, (error: any, result: any) => callback(error, error ? result : {
           ...result, defaultAccount: "first-fixture", guiQuitAvailable: true,
-          accounts: [{ name: "first-fixture", default: true }, { name: "second-fixture" }],
+          accounts: [{ name: "second-fixture" }, { name: "first-fixture", default: true }],
         }));
       }
       return apply.call(this, method, args, options, callback);
@@ -102,11 +102,13 @@ test("the sidebar confirms GUI quit each time and the account dropdown marks the
   await page.getByRole("textbox", {name: "채팅 검색", exact: true}).fill("긴 이력");
   const header = page.locator(".chat-header");
   const account = header.getByRole("combobox", {name: "이번에 사용할 계정", exact: true});
-  const defaultOption = account.locator('option[value="default"]');
-  await expect(defaultOption).toHaveText("first-fixture (기본)");
-  await expect(account).toHaveAttribute("title", "first-fixture (기본)");
+  const defaultOption = account.locator('option[value="first-fixture"]');
+  await expect(defaultOption).toContainText("Default");
+  await expect(account.locator("option")).toHaveCount(2);
+  await expect(account.locator("option").first()).toHaveAttribute("value", "second-fixture");
+  await expect(account).toHaveAttribute("title", "first-fixture");
   await account.selectOption("second-fixture");
-  await expect(defaultOption).toHaveText("first-fixture (기본)");
+  await expect(defaultOption).toContainText("Default");
   await expect(account.locator("option:checked")).toHaveText("second-fixture");
   await expect(header).not.toContainText("기본 계정 · first-fixture");
   const quit = page.locator(".sidebar .brand").getByRole("button", {name: "GUI 종료", exact: true});
@@ -656,17 +658,19 @@ test("header model controls and editable keyboard combinations", async ({ page }
   const effort = header.getByRole("combobox", { name: "Reasoning effort", exact: true });
   await expect(header.getByRole("combobox", { name: "이번에 사용할 계정", exact: true })).toBeVisible();
   await expect(model).toBeEnabled({timeout:20000});
+  await expect(effort).toBeEnabled();
+  const defaultModel = await model.inputValue();
+  const defaultEffort = await effort.inputValue();
   await expect(page.locator(".composer select")).toHaveCount(0);
   const input = page.getByLabel("메시지", { exact: true });
   await input.press("Meta+1");
-  await expect(model).toHaveValue("");
-  // The previous account's cached options can enable the select during refresh.
-  await expect(model.locator('option[value=""]')).toHaveText(/채팅 설정/);
+  await expect(model).toHaveValue(defaultModel);
+  await expect(model.locator("option:checked")).toContainText("Default");
   const hasAstra = await model.locator('option[value="gpt-6.2-astra"]').count();
   await input.press("Meta+Shift+2");
   if (hasAstra) await expect(model).toHaveValue("gpt-6.2-astra");
   else await expect(header.getByRole("alert")).toHaveText("이 계정에서 선택할 수 없는 모델입니다.");
-  const choice = (await model.locator("option").nth(1).getAttribute("value"))!;
+  const choice = (await model.locator("option").filter({ hasNotText: "Default" }).first().getAttribute("value"))!;
   await model.selectOption(choice);
   await expect(model).toHaveValue(choice);
   const hasMax = await effort.locator("option[value=max]").count();
@@ -678,8 +682,8 @@ test("header model controls and editable keyboard combinations", async ({ page }
   await effort.selectOption(effortValue);
   await input.fill("보내지 않은 초안");
   await input.press("Meta+Shift+0");
-  await expect(model).toHaveValue("");
-  await expect(effort).toHaveValue("");
+  await expect(model).toHaveValue(defaultModel);
+  await expect(effort).toHaveValue(defaultEffort);
   await expect(input).toHaveValue("보내지 않은 초안");
   await page.getByRole("button", { name: "설정", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "설정", exact: true });
@@ -700,12 +704,12 @@ test("header model controls and editable keyboard combinations", async ({ page }
   await keys(7).press("Control+Shift+j");
   await dialog.getByLabel("단축키 7 할당", { exact: true }).selectOption(`effort:${effortValue}`);
   await dialog.getByRole("button", { name: "저장", exact: true }).click();
-  await model.selectOption("");
+  await model.selectOption(defaultModel);
   await input.press("Meta+Shift+1");
-  await expect(model).toHaveValue("");
+  await expect(model).toHaveValue(defaultModel);
   await input.press("Meta+Shift+k");
   await expect(model).toHaveValue(choice);
-  await effort.selectOption("");
+  await effort.selectOption((await effort.locator("option").filter({ hasText: "Default" }).getAttribute("value"))!);
   await input.press("Control+Shift+j");
   await expect(effort).toHaveValue(effortValue);
   await expect(input).toHaveValue("보내지 않은 초안");
@@ -808,7 +812,7 @@ for(const viewport of [{width:375,height:667},{width:390,height:844}])test(`mobi
   expect(model!.y).toBeGreaterThan(limits!.y + limits!.height);
   expect(model!.height).toBe(28);
   expect((await header.boundingBox())!.height).toBeLessThanOrEqual(112);
-  await expect(page.getByLabel("메시지", { exact: true })).toHaveCSS("height", "84px");
+  await expect(page.getByLabel("메시지", { exact: true })).toHaveCSS("height", "58px");
   const bars = await quota.locator("meter, .limit-track").evaluateAll(items => items.map(item => item.getBoundingClientRect().toJSON()));
   expect(bars).toHaveLength(2);
   expect(bars[1].y).toBeGreaterThan(bars[0].y);
