@@ -1,5 +1,6 @@
 import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { authenticate, call, exchange, login, reconnect, useAccess, useStateData } from "../../client/data";
+import { isNotificationEntry, notificationRouteEvent } from "../../client/notification-route";
 import { chatIdFromPath, chatPath, chatTitle, inheritTurnSelection, mergeLiveTurn, queueModifierForPlatform, resolveTurnSelection, type Catalog, type ChatActivity, type ChatCommand, type ChatThread } from "../contracts/web";
 import { emptyChatSettings, type ChatSettings, type ChatSettingsPatch } from "../contracts/chat-settings";
 import { AccountLimits } from "./AccountLimits";
@@ -145,7 +146,7 @@ export function App() {
 
   // App mounts for each authenticated principal. Only its entry route can restore a chat.
   useLayoutEffect(() => {
-    if (!access.principal || location.pathname !== "/") return;
+    if (!access.principal || location.pathname !== "/" || isNotificationEntry()) return;
     const id = readLastChat(access.principal);
     if (!id) return;
     navigate(id, true);
@@ -175,9 +176,8 @@ export function App() {
     }
     if (!ready) viewed.current.clear();
   },[access.status, ready]);
-  useEffect(() => {
-    const onPopState = () => {
-      restoringChat.current = "";
+  useLayoutEffect(() => {
+    const showAddress = () => {
       setPath(location.pathname);
       const previous = viewed.current.get(chatIdFromPath(location.pathname));
       setOpened(previous?.chat ?? null);
@@ -186,34 +186,29 @@ export function App() {
       setError("");
       setNotice("");
     };
-    const onNotification = (event: MessageEvent) => {
-      if (event.origin !== location.origin || event.data?.type !== "codexm:notification" ||
-          typeof event.data.path !== "string" || !event.ports[0]) return;
-      const id = chatIdFromPath(event.data.path);
-      if (!id && event.data.path !== "/") return;
+    const onPopState = () => {
       restoringChat.current = "";
-      const next = chatPath(id);
+      showAddress();
+    };
+    const onNotification = (event: Event) => {
+      const { changed } = (event as CustomEvent<{ changed: boolean }>).detail;
+      const id = chatIdFromPath(location.pathname);
+      restoringChat.current = "";
       if (id) toLatest(id);
-      const sameRoute = id ? chatIdFromPath(location.pathname) === id : location.pathname === "/";
-      if (!sameRoute) {
-        window.history.pushState(null, "", next);
-        onPopState();
-      } else if (id && openError) {
-        setOpenAttempt(attempt => attempt + 1);
-      }
+      if (changed || location.pathname !== path) onPopState();
+      else if (id && openError) setOpenAttempt(attempt => attempt + 1);
       setSidebar(false);
       setDialog(null);
       setMenu(false);
-      event.ports[0].postMessage(true);
     };
-    const worker = navigator.serviceWorker;
+    if (location.pathname !== path) showAddress();
     window.addEventListener("popstate", onPopState);
-    worker?.addEventListener("message", onNotification);
+    window.addEventListener(notificationRouteEvent, onNotification);
     return () => {
       window.removeEventListener("popstate", onPopState);
-      worker?.removeEventListener("message", onNotification);
+      window.removeEventListener(notificationRouteEvent, onNotification);
     };
-  }, [openError, toLatest, viewed]);
+  }, [openError, path, toLatest, viewed]);
   useEffect(() => {
     if (!access.online || !threadId || selected) return;
     let current = true;

@@ -139,6 +139,11 @@ test("returning to the site restores the last chat and links and notifications t
   await expect(reopened).toHaveURL(url! + other);
   await expect(transcript).toHaveAttribute("data-thread-id", config.second);
 
+  await reopened.goto(home + "?push=1");
+  await expect(reopened.getByRole("button", { name: /새 채팅 시작/ })).toBeVisible();
+  await expect(reopened).toHaveURL(home + "?push=1");
+  expect(await reopened.evaluate(key => localStorage.getItem(key), lastChatKey)).toBe(other);
+
   await reopened.goto(url! + missing);
   await expect(reopened.getByText("이 주소의 채팅을 찾을 수 없습니다.")).toBeVisible();
   expect(await reopened.evaluate(key => localStorage.getItem(key), lastChatKey)).toBe(other);
@@ -147,6 +152,31 @@ test("returning to the site restores the last chat and links and notifications t
   await expect(reopened.getByRole("button", { name: /새 채팅 시작/ })).toBeVisible();
   await expect(reopened).toHaveURL(home);
   expect(await reopened.evaluate(key => localStorage.getItem(key), lastChatKey)).toBeNull();
+});
+
+test("a notification received at startup takes priority over the last chat", async ({ page }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const other = "/chat/" + config.second;
+  await page.addInitScript(({ previous, next }) => {
+    localStorage.setItem("codexm.lastChat.owner", previous);
+    const worker = navigator.serviceWorker;
+    const browserStart = worker.startMessages.bind(worker);
+    worker.startMessages = () => {
+      browserStart();
+      const { port1, port2 } = new MessageChannel();
+      port1.onmessage = event => {
+        document.documentElement.dataset.pushAccepted = String(event.data);
+        port1.close();
+      };
+      worker.dispatchEvent(new MessageEvent("message", {
+        origin: location.origin, data: { type: "codexm:notification", path: next }, ports: [port2],
+      }));
+    };
+  }, { previous: "/chat/" + config.thread, next: other });
+  await openFixture(page);
+  await expect(page.locator("html")).toHaveAttribute("data-push-accepted", "true");
+  await expect(page).toHaveURL(url! + other);
+  await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", config.second);
 });
 
 test("reopening a browser tab restores locally saved older turns before its history response", async ({ context, page }) => {
@@ -608,13 +638,13 @@ test("installed web push recovers an existing enrollment and handles proxy error
     });
     PushManager.prototype.subscribe = async () => { throw new Error("service worker used"); };
   }, device);
-  let registrations = 0, recoveries = 0, deliveries = 0;
+  let registrations = 0, recoveries = 0, deliveries = 0, routed = false;
   await page.route("**/auth/push", async route => {
-    const { action } = route.request().postDataJSON() ?? {};
+    const { action, routedClicks } = route.request().postDataJSON() ?? {};
     if (action === "subscribe" && ++registrations === 1) {
       return route.fulfill({ status: 503, json: { error: "일시적인 등록 실패" } });
     }
-    if (action === "restore") recoveries++;
+    if (action === "restore") { recoveries++; routed ||= routedClicks === true; }
     if (action === "test") {
       if (++deliveries === 1) return route.fulfill({ status: 502, contentType: "text/html", body: "" });
       return route.fulfill({ status: 410, json: { error: "기기의 푸시 구독이 만료됐습니다." } });
@@ -647,6 +677,7 @@ test("installed web push recovers an existing enrollment and handles proxy error
 
   await page.reload();
   await expect.poll(() => recoveries).toBeGreaterThan(0);
+  await expect.poll(() => routed).toBe(true);
   const reopened = await settings();
   await reopened.getByRole("button", { name: "테스트 알림" }).click();
   await expect(reopened.getByRole("alert")).toContainText("푸시 구독이 만료됐습니다.");

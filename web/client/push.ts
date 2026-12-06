@@ -57,11 +57,32 @@ export async function pushAction<T>(action: string, params: Record<string, unkno
   return result as T;
 }
 
-export function registerPushSubscription(subscription: PushSubscription, action: "subscribe" | "restore") {
+async function workerRoutesClicks() {
+  const registration = await navigator.serviceWorker?.getRegistration().catch(() => undefined);
+  const active = registration?.active;
+  if (!active) return false;
+  return new Promise<boolean>(resolve => {
+    const { port1, port2 } = new MessageChannel();
+    const finish = (confirmed: boolean) => {
+      clearTimeout(timer);
+      port1.close();
+      resolve(confirmed);
+    };
+    const timer = setTimeout(() => finish(false), 500);
+    port1.onmessage = event => finish(event.data === true);
+    try { active.postMessage({ type: "codexm:push-routing" }, [port2]); }
+    catch { port2.close(); finish(false); }
+  });
+}
+
+export async function registerPushSubscription(subscription: PushSubscription, action: "subscribe" | "restore") {
   const key = subscription.options?.applicationServerKey;
   const applicationServerKey = key ? btoa(String.fromCharCode(...new Uint8Array(key)))
     .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : undefined;
-  return pushAction<PushRegistration>(action, { subscription: subscription.toJSON(), applicationServerKey });
+  const routedClicks = await workerRoutesClicks();
+  return pushAction<PushRegistration>(action, {
+    subscription: subscription.toJSON(), applicationServerKey, ...(routedClicks ? { routedClicks } : {}),
+  });
 }
 
 export async function restoreCurrentPushSubscription() {

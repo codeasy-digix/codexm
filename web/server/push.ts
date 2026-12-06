@@ -6,7 +6,7 @@ import { LoginError } from "./auth";
 
 export type ChatCompletion = { thread: string; turn: string; at: number; title?: string; preview?: string };
 type PushMessage = { url: string; title: string; body?: string; test?: boolean; tag?: string };
-type Device = { subscription: PushSubscription; scope: string; owner: string; since: number };
+type Device = { subscription: PushSubscription; scope: string; owner: string; since: number; routedClicks?: true };
 type RetiredDevice = "expired" | "disabled";
 type State = { devices: Record<string, Device>; sent: Record<string, number>; retired?: Record<string, RetiredDevice> };
 type Deliver = (subscription: PushSubscription, payload: string, options: RequestOptions) => Promise<unknown>;
@@ -126,7 +126,8 @@ export class ChatPush {
 
   async action(owner: string, value: unknown, lookupTitle?: (thread: string) => Promise<string | undefined>) {
     if (!value || typeof value !== "object") throw new LoginError("알림 요청을 확인해 주세요.", 400);
-    const input = value as { action?: unknown; endpoint?: unknown; subscription?: unknown; thread?: unknown; applicationServerKey?: unknown };
+    const input = value as { action?: unknown; endpoint?: unknown; subscription?: unknown; thread?: unknown;
+      applicationServerKey?: unknown; routedClicks?: unknown };
     const scope = this.currentScope();
     const endpoint = pushEndpoint(input.endpoint);
     const id = endpoint ? hash(endpoint) : "";
@@ -144,8 +145,10 @@ export class ChatPush {
         return { subscribed: false, expired: true };
       }
       if (input.action === "restore" && retired === "disabled") return { subscribed: false };
+      const routedClicks = input.routedClicks === true || (prior?.scope === scope && prior.routedClicks === true);
       if (prior?.scope === scope && prior.owner === owner &&
-          prior.subscription.keys.p256dh === subscription.keys.p256dh && prior.subscription.keys.auth === subscription.keys.auth) {
+          prior.subscription.keys.p256dh === subscription.keys.p256dh && prior.subscription.keys.auth === subscription.keys.auth &&
+          (prior.routedClicks === true) === routedClicks) {
         return { subscribed: true };
       }
       const previous = Object.entries(this.state.devices);
@@ -156,7 +159,8 @@ export class ChatPush {
       const old = previous.filter(([id, item]) => id !== key && item.scope !== scope)
         .sort(([, a], [, b]) => b.since - a.since).slice(0, 32);
       const devices = Object.fromEntries([...old, ...active]);
-      devices[key] = { subscription, scope, owner, since: prior?.scope === scope ? prior.since : this.now() };
+      devices[key] = { subscription, scope, owner, since: prior?.scope === scope ? prior.since : this.now(),
+        ...(routedClicks ? { routedClicks: true } : {}) };
       const remaining = { ...this.state.retired };
       delete remaining[key];
       this.commit({ ...this.state, devices, retired: remaining });
@@ -215,14 +219,16 @@ export class ChatPush {
     if (!subscription || this.state.devices[id] !== device || this.currentScope() !== device.scope) return "failed";
     try {
       const { url, title, body, tag } = payload;
-      // Older workers still read the top-level route and title. Browsers with
-      // declarative push can open the chat directly, even during a cold launch.
+      const navigate = new URL(url, this.origin);
+      navigate.searchParams.set("push", "1");
+      // A compatible worker can handle the click if iOS resumes the old
+      // screen. Declarative navigation still backs up delivery without JS.
       const data = {
         url, title, tag,
-        web_push: 8030, mutable: false,
+        web_push: 8030, mutable: url !== "/" && device.routedClicks === true,
         notification: {
-          title, body, tag,
-          navigate: new URL(url, this.origin).href,
+          title, body, tag, data: { url },
+          navigate: navigate.href,
           icon: new URL("/icons/icon-192.png", this.origin).href,
         },
       };

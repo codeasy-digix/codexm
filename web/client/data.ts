@@ -303,6 +303,9 @@ async function startAccess() {
     }
   });
   window.addEventListener("online", reconnect);
+  navigator.serviceWorker?.addEventListener("controllerchange", () => {
+    if (access.status === "authenticated" && access.admin) void restoreCurrentPushSubscription().catch(() => {});
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") reconnect();
   });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { createECDH, randomBytes } from "node:crypto";
+import { createECDH, randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,7 +39,7 @@ test("background completion alerts use private stable keys, routing and durable 
   const completions: ChatCompletion[] = [];
   const received: Array<{
     url: string; title: string; tag?: string; web_push: number; mutable: boolean;
-    notification: { title: string; body: string; tag?: string; navigate: string; icon: string };
+    notification: { title: string; body: string; tag?: string; navigate: string; icon: string; data: { url: string } };
   }> = [];
   const make = () => new ChatPush(dir, origin, () => scope, async () => completions,
     async (device, payload, options) => {
@@ -55,7 +55,8 @@ test("background completion alerts use private stable keys, routing and durable 
   assert.equal(statSync(join(dir, "push-vapid.json")).mode & 0o777, 0o600);
   assert.ok("publicKey" in first && first.publicKey);
   assert.ok(!JSON.stringify(first).includes("privateKey"));
-  await service.action("browser", { action: "subscribe", subscription: subscription() });
+  const registered = subscription();
+  await service.action("browser", { action: "subscribe", subscription: registered });
   completions.push({ thread, turn: "00000000-0000-4000-8000-000000000003", at: now - 30_000 });
   now += 1_000;
   completions.push({ thread, turn, at: now, title: " 배포\n검증 채팅 ",
@@ -68,18 +69,22 @@ test("background completion alerts use private stable keys, routing and durable 
   assert.equal(received[0].web_push, 8030);
   assert.equal(received[0].mutable, false);
   assert.deepEqual(received[0].notification, {
-    title: chatName, body, tag: received[0].tag, navigate: chatURL, icon: `${origin}/icons/icon-192.png`,
+    title: chatName, body, tag: received[0].tag, data: { url: `/chat/${thread}` },
+    navigate: chatURL + "?push=1", icon: `${origin}/icons/icon-192.png`,
   });
   service = make();
   assert.equal((await service.action("another-session", { action: "status", endpoint: chrome })).publicKey, first.publicKey);
   await service.poll();
   assert.equal(received.length, 1, "restarting the web process must not replay completion alerts");
+  await service.action("browser", { action: "restore", subscription: registered, routedClicks: true });
+  service = make();
   await service.action("browser", { action: "test", endpoint: chrome, thread }, async id => {
     assert.equal(id, thread);
     return chatName;
   });
   assert.equal(received[1].notification.title, chatName);
-  assert.equal(received[1].notification.navigate, chatURL);
+  assert.equal(received[1].mutable, true);
+  assert.equal(received[1].notification.navigate, chatURL + "?push=1");
   assert.equal(received[1].notification.body, "누르면 이 채팅이 열립니다.");
   service.logout("renewed-session", chrome);
   assert.equal((await service.action("browser", { action: "status", endpoint: chrome })).subscribed, false);
@@ -149,7 +154,7 @@ test("installed worker displays an alert and opens the selected chat", async () 
     clients: { matchAll: async () => windows, openWindow: async (url: string) => { opened = url; } },
   };
   runInNewContext(readFileSync(new URL("../public/sw.js", import.meta.url), "utf8"), {
-    self, URL, MessageChannel, setTimeout, clearTimeout,
+    self, URL, MessageChannel, setTimeout, clearTimeout, crypto: { randomUUID },
   });
   const dispatch = async (name: string, event: object) => {
     let done: Promise<unknown> | undefined;
@@ -163,9 +168,12 @@ test("installed worker displays an alert and opens the selected chat", async () 
   assert.equal(notification.icon, "/icons/icon-192.png");
   assert.equal(notification.body, body);
   await dispatch("notificationclick", { notification: { ...notification, close() {} } });
-  assert.equal(opened, chatURL);
+  const openedPath = () => new URL(opened).pathname;
+  assert.equal(openedPath(), `/chat/${thread}`);
+  assert.ok(new URL(opened).searchParams.has("push"));
   await dispatch("notificationclick", { notification: { data: { url: "//other.example.invalid" }, close() {} } });
-  assert.equal(opened, `${origin}/`);
+  assert.equal(openedPath(), "/");
+  assert.ok(new URL(opened).searchParams.has("push"));
 
   // Some browsers report the initially loaded URL even after the SPA changes
   // chats. Ask the page to select the chat even when it appears to match.
@@ -185,12 +193,41 @@ test("installed worker displays an alert and opens the selected chat", async () 
   await dispatch("notificationclick", { notification: { ...notification, close() {} } });
   assert.equal(path, `/chat/${thread}`);
   assert.equal(opened, "");
-  const olderApp = { url: origin, focus: async () => olderApp, navigate: async () => null };
+  const olderApp = {
+    url: chatURL,
+    focus: async () => olderApp,
+    navigate: async (value: string) => {
+      assert.equal(new URL(value).pathname, `/chat/${thread}`);
+      assert.ok(new URL(value).searchParams.has("push"));
+      return olderApp; // The OS reports the old path, even after navigation was requested.
+    },
+  };
   windows = [olderApp];
   await dispatch("notificationclick", { notification: { ...notification, close() {} } });
-  assert.equal(opened, chatURL);
+  assert.equal(openedPath(), `/chat/${thread}`);
 
   await dispatch("push", { data: { json: () => ({ url: `/chat/${thread}` }) } });
   assert.equal(notification.title, "작업 완료");
   assert.equal(notification.data.url, `/chat/${thread}`);
+
+  windows = [];
+  const other = "00000000-0000-4000-8000-000000000003";
+  const proposed = { title: "다른 채팅", body, navigate: `${origin}/chat/${other}?push=1`, data: { url: `/chat/${other}` } };
+  await dispatch("push", { data: null, notification: proposed });
+  assert.equal(notification.title, proposed.title);
+  assert.equal(notification.data.url, `/chat/${other}`);
+  assert.equal(notification.navigate, undefined, "the replacement must dispatch a worker click");
+  await dispatch("notificationclick", { notification: { ...notification, close() {} } });
+  assert.equal(openedPath(), `/chat/${other}`);
+  await dispatch("push", { data: null, notification: { title: "only the browser knows the address", navigate: "" } });
+  assert.equal(notification.title, proposed.title, "keep the declarative fallback if its route cannot be read");
+  await dispatch("push", { data: null });
+  assert.equal(notification.title, proposed.title, "do not replace a browser-owned notification without data");
+
+  let capability = false;
+  await dispatch("message", {
+    data: { type: "codexm:push-routing" },
+    ports: [{ postMessage: (supported: boolean) => { capability = supported; } }],
+  });
+  assert.equal(capability, true);
 });
