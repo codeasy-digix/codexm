@@ -3,7 +3,7 @@ import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import type { Link, Parent, Root, RootContent, Text } from "mdast";
 import remarkGfm from "remark-gfm";
 import { call, connectionAvailable } from "../../client/data";
-import { artifactURL, type ChatArtifact, type ChatItem, type ChatTurn, type RelayedInput } from "../contracts/web";
+import { artifactURL, orderTurnItems, type ChatArtifact, type ChatItem, type ChatTurn, type RelayedInput } from "../contracts/web";
 import { FileLink } from "./ChatFiles";
 import { ChatWorkItem, type WorkItemEntry } from "./ChatWorkItem";
 
@@ -215,7 +215,7 @@ export function ChatMessages({thread,turns,account,external,liveTurnId,relayedIn
     if (!observed && hasOlder && turns[0]?.startedAt != null && sent < turns[0].startedAt) continue;
     // The GUI acknowledgement identifies the chat. If the turn changed
     // during delivery, use its native time range to place the message.
-    const turn = observed && (observed.completedAt == null || observed.completedAt >= accepted) ? observed :
+    const turn = observed && (input.afterItemId || observed.completedAt == null || observed.completedAt >= accepted) ? observed :
       newestFirst.find(turn => turn.startedAt != null && turn.startedAt <= accepted &&
         (turn.completedAt == null || turn.completedAt >= sent)) ?? observed ??
         turns.find(turn => turn.startedAt != null && turn.startedAt > accepted);
@@ -228,33 +228,24 @@ export function ChatMessages({thread,turns,account,external,liveTurnId,relayedIn
     }
   }
   return <div className="turns">{turns.map(turn => {
-    const messages = turn.items.filter(item => item.type === "fileOutput" || item.type === "contextCompaction" ||
+    const native = turn.items.filter(item => item.type === "userMessage" || item.type === "fileOutput" || item.type === "contextCompaction" ||
       item.type === "exitedReviewMode" || (item.type === "agentMessage" || item.type === "plan") && item.text);
+    const inputs = relayedByTurn.get(turn.id) ?? [];
+    const inputAfter = { ...turn.inputAfter };
+    const extra = inputs.map((input): ChatItem => {
+      if (input.afterItemId && input.observedTurnId === turn.id) {
+        inputAfter[input.id] = { itemId: input.afterItemId, at: input.acceptedAt };
+      }
+      return { id: input.id, type: "userMessage", content: [{ type: "text", text: input.text }] };
+    });
+    const firstReply = native.findIndex(item => item.type !== "userMessage");
+    const insertInputs = firstReply < 0 ? native.length : firstReply;
+    const messages = orderTurnItems(extra.length ? [...native.slice(0, insertInputs), ...extra, ...native.slice(insertInputs)] : native, inputAfter);
+    const firstResult = messages.findIndex(item => item.type !== "userMessage" && item.phase !== "commentary");
+    const detailsAt = firstResult < 0 ? messages.length : firstResult;
     const linked = new Set(Object.values(turn.fileRefs ?? {}));
-    const renderMessage = (item: ChatItem) => {
-      if (item.type === "contextCompaction") {
-        return <p className="muted" key={item.id}>{turn.status === "completed" ? "컨텍스트를 압축했습니다." :
-          turn.status === "inProgress" ? "컨텍스트를 압축하고 있습니다…" : "컨텍스트 압축 작업"}</p>;
-      }
-      if (item.type === "fileOutput") {
-        const ids = item.artifactIds ?? [];
-        const output = ids.filter(id => !linked.has(id)).flatMap(id => media.byID.get(id) ?? []);
-        if (ids.length && !output.length && ids.every(id => linked.has(id))) return null;
-        return <div className="file-output" key={item.id}>{output.length
-          ? output.map(file => <FileLink key={file.id} thread={thread} file={file} preview />)
-          : <small className="muted">첨부 파일 · 원본을 확인할 수 없습니다.</small>}</div>;
-      }
-      const label = item.type === "plan" ? "계획" : item.type === "exitedReviewMode" ? "리뷰 결과" : "";
-      const body = typeof item.review === "string" ? item.review : item.text || "";
-      if (!body) return null;
-      const classes = `${item.streaming ? "live-message" : "markdown"}${item.phase === "commentary" ? " commentary-message" : ""}`;
-      return <div className={classes} key={item.id}>
-        {label && <strong className="chat-command-result">{label}</strong>}
-        {item.streaming ? body : <MessageMarkdown body={body} media={media} />}
-      </div>;
-    };
-    return <article className="turn" key={turn.id} data-turn-id={turn.id}>
-      {turn.items.filter(item => item.type === "userMessage").map(item => {
+    const render = (item: ChatItem) => {
+      if (item.type === "userMessage") {
         const attachments = new Map<number, React.ReactNode>();
         for (const [index, part] of (item.content ?? []).entries()) {
           const file = part.artifactId ? media.byID.get(part.artifactId) : media.find(part.path);
@@ -272,14 +263,33 @@ export function ChatMessages({thread,turns,account,external,liveTurnId,relayedIn
           {text && <p>{text}</p>}
           {[...attachments.values()]}
         </div>;
-      })}
-      {relayedByTurn.get(turn.id)?.map(input=><UserMessage key={input.id} text={input.text}/>)}
-      <div className="assistant-message">
-        {messages.filter(item => item.phase === "commentary").map(renderMessage)}
-        <TurnDetails thread={thread} turn={turn} account={account} external={external} current={turn.id === liveTurnId} />
-        {messages.filter(item => item.phase !== "commentary").map(renderMessage)}
-        {turn.error&&<p role="alert" className="inline-error">{turn.error.message}</p>}
-      </div>
+      }
+      if (item.type === "contextCompaction") {
+        return <p className="assistant-message muted" key={item.id}>{turn.status === "completed" ? "컨텍스트를 압축했습니다." :
+          turn.status === "inProgress" ? "컨텍스트를 압축하고 있습니다…" : "컨텍스트 압축 작업"}</p>;
+      }
+      if (item.type === "fileOutput") {
+        const ids = item.artifactIds ?? [];
+        const output = ids.filter(id => !linked.has(id)).flatMap(id => media.byID.get(id) ?? []);
+        if (ids.length && !output.length && ids.every(id => linked.has(id))) return null;
+        return <div className="assistant-message file-output" key={item.id}>{output.length
+          ? output.map(file => <FileLink key={file.id} thread={thread} file={file} preview />)
+          : <small className="muted">첨부 파일 · 원본을 확인할 수 없습니다.</small>}</div>;
+      }
+      const label = item.type === "plan" ? "계획" : item.type === "exitedReviewMode" ? "리뷰 결과" : "";
+      const body = typeof item.review === "string" ? item.review : item.text || "";
+      if (!body) return null;
+      const classes = `assistant-message ${item.streaming ? "live-message" : "markdown"}${item.phase === "commentary" ? " commentary-message" : ""}`;
+      return <div className={classes} key={item.id}>
+        {label && <strong className="chat-command-result">{label}</strong>}
+        {item.streaming ? body : <MessageMarkdown body={body} media={media} />}
+      </div>;
+    };
+    return <article className="turn" key={turn.id} data-turn-id={turn.id}>
+      {messages.slice(0, detailsAt).map(render)}
+      <TurnDetails thread={thread} turn={turn} account={account} external={external} current={turn.id === liveTurnId} />
+      {messages.slice(detailsAt).map(render)}
+      {turn.error&&<p role="alert" className="inline-error">{turn.error.message}</p>}
     </article>;
   })}{after.map(input=><UserMessage key={input.id} text={input.text}/>)}</div>;
 }

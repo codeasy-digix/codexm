@@ -59,6 +59,22 @@ type webLiveEntry struct {
 
 const webLiveRetention = 15 * time.Second
 
+func (c *webConnection) streamingReply(thread string) (turnID, itemID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry := c.live[thread]
+	if entry == nil || entry.turn.Status != "inProgress" {
+		return "", ""
+	}
+	for i := len(entry.turn.Items) - 1; i >= 0; i-- {
+		item := entry.turn.Items[i]
+		if item.Streaming && item.Text != "" {
+			return entry.turn.ID, item.ID
+		}
+	}
+	return "", ""
+}
+
 // This is a bounded preview of assistant messages from the web's own official
 // connection. Tool data, reasoning, account events and raw RPCs stay there.
 func (c *webConnection) observeLiveEvent(event cr.Message) {
@@ -97,6 +113,17 @@ func (c *webConnection) observeLiveEvent(event cr.Message) {
 		}
 	}
 	if json.Unmarshal(event.Params, &p) != nil || !threadID.MatchString(p.ThreadID) {
+		return
+	}
+	if p.Item.Type == "userMessage" {
+		if event.Method == "item/started" && p.Item.ID != "" && len(p.Item.ID) <= 256 {
+			turn, reply := c.streamingReply(p.ThreadID)
+			if turn == p.TurnID && reply != "" {
+				// Native history records a streaming reply when it finishes.
+				// Remember which reply was visible when this input arrived.
+				recordWebInputOrder(c.stateDir, p.ThreadID, turn, p.Item.ID, reply)
+			}
+		}
 		return
 	}
 	c.mu.Lock()

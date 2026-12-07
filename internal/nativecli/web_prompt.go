@@ -191,6 +191,7 @@ func (w *WebChat) deliverGoal(ctx context.Context, owner *webInputOwner, selecte
 	var reply struct{ Goal *jobs.Goal }
 	params := map[string]any{"threadId": p.Thread, "objective": objective, "status": status, "origin": "user"}
 	sentAt := time.Now().UnixMilli()
+	observedTurn, afterItem := owner.web.streamingReply(p.Thread)
 	if err := callWebInput(ctx, owner.client, "thread/goal/set", params, &reply); err != nil {
 		return nil, err
 	}
@@ -200,7 +201,7 @@ func (w *WebChat) deliverGoal(ctx context.Context, owner *webInputOwner, selecte
 	w.rememberAccount(p.Thread, owner.web.account)
 	if !extraInput {
 		result := map[string]any{"thread_id": p.Thread, "mode": "goal", "status": "accepted"}
-		if err := w.recordWebGoalInput(p.Thread, request, objective, sentAt); err != nil {
+		if err := w.recordWebGoalInput(p.Thread, request, objective, observedTurn, afterItem, sentAt); err != nil {
 			result["goal_history_unconfirmed"] = true
 		}
 		return result, nil

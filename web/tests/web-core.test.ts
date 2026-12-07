@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { composerAction,queueModifierForPlatform,mergeTurns,mergeLiveTurn,chatTitle,type ChatTurn } from "../imports/contracts/web.ts";
+import { composerAction,queueModifierForPlatform,mergeTurns,mergeLiveTurn,orderTurnItems,chatTitle,type ChatTurn } from "../imports/contracts/web.ts";
 import { chatShortcutStorageKey, defaultChatShortcuts, readChatShortcuts, shortcutFromEvent, shortcutLabel } from "../imports/ui/chat-shortcuts.ts";
 
 test("composer distinguishes platform queue shortcuts, intervention, IME and explicit newlines", () => {
@@ -87,4 +87,22 @@ test("live reply replaces a preview by item ID, then yields to stored completion
 test("native titles and empty drafts have useful display text",()=>{
   assert.equal(chatTitle(),"새 채팅");
   assert.equal(chatTitle({id:"one",cwd:"/fixture",updatedAt:0,status:{type:"idle"},preview:"first line\nrest"}),"first line");
+});
+
+test("steered inputs stay below the reply already on screen, during and after streaming", () => {
+  const user = { id: "first", type: "userMessage" };
+  const steered = { id: "steer", type: "userMessage" };
+  const goal = { id: "goal", type: "userMessage" };
+  const unavailable = { id: "missing-reply", type: "userMessage" };
+  const reply = { id: "agent", type: "agentMessage", text: "Writing before the steer" };
+  const next = { id: "next", type: "agentMessage", text: "After the new input" };
+  const inputAfter = { steer: { itemId: reply.id, at: 2 }, goal: { itemId: reply.id, at: 1 },
+    [unavailable.id]: { itemId: "unavailable", at: 3 } };
+  const saved: ChatTurn = { id: "turn", status: "inProgress", items: [user, steered, goal] };
+  const live = { id: saved.id, status: saved.status, items: [{ ...reply, streaming: true }] };
+  const streaming = mergeLiveTurn([saved], live)[0].items;
+  assert.deepEqual(orderTurnItems(streaming, inputAfter).map(item => item.id), ["first", "agent", "goal", "steer"]);
+  assert.deepEqual(orderTurnItems([user, steered, goal, reply, next, unavailable], inputAfter),
+    [user, reply, goal, steered, next, unavailable]);
+  assert.deepEqual(orderTurnItems([user, reply, goal, steered, next], inputAfter), [user, reply, goal, steered, next]);
 });

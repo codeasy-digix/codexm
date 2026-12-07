@@ -788,7 +788,7 @@ test("the composer keeps uploaded files across reload and submits them to the of
   await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
 });
 
-test("a goal submitted during an active turn appears as a user message", async ({ page }) => {
+test("immediate instructions appear below the in-progress reply and keep their order on reload", async ({ page }) => {
   await openFixture(page);
   await page.getByRole("button", { name: "새 채팅", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "채팅 만들기", exact: true }).click();
@@ -796,17 +796,27 @@ test("a goal submitted during an active turn appears as a user message", async (
   const input = page.getByRole("textbox", { name: "메시지", exact: true });
   const run = page.getByRole("button", { name: "즉시 실행", exact: true });
   const stop = page.getByRole("button", { name: "현재 턴 중지", exact: true });
-  await input.fill("GUI_FIXTURE_ACTIVE_BROWSER_GOAL_INPUT");
+  const initial = "GUI_FIXTURE_ACTIVE_BROWSER_GOAL_INPUT";
+  await input.fill(initial);
   await run.click();
   await expect(stop).toBeEnabled();
+  const reply = "완료 전에도 보이는 답변";
+  const messages = page.locator(".turn").last().locator(".user-message p, .live-message");
+  await expect(messages).toHaveText([initial, reply]);
+  const followUp = "응답이 작성되는 중에 보낸 추가 지시";
+  await input.fill(followUp);
+  await run.click();
+  await expect(messages).toHaveText([initial, reply, followUp]);
   const goal = "/goal 같은 채팅에서 목표를 등록하는 시험";
   await input.fill(goal);
   await run.click();
   const message = page.locator(".user-message").getByText(goal, { exact: true });
   await expect(message).toHaveCount(1);
+  await expect(messages).toHaveText([initial, reply, followUp, goal]);
   await expect(stop).toBeEnabled();
   await page.reload();
   await expect(message).toHaveCount(1);
+  await expect(messages).toHaveText([initial, reply, followUp, goal]);
   await expect(stop).toBeEnabled();
   await stop.click();
   await expect(stop).toHaveCount(0);

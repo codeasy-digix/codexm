@@ -51,6 +51,7 @@ type webRelayedInput struct {
 	ID           string `json:"id"`
 	Text         string `json:"text"`
 	ObservedTurn string `json:"observedTurnId,omitempty"`
+	AfterItem    string `json:"afterItemId,omitempty"`
 	SentAt       int64  `json:"sentAt"`
 	AcceptedAt   int64  `json:"acceptedAt"`
 }

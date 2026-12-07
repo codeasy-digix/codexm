@@ -149,7 +149,7 @@ func (w *WebChat) chatConnection(ctx context.Context, account string, member boo
 	}
 	w.generation++
 	c := &webConnection{client: client, process: process, account: account, loginName: runtimeAccount, login: identity,
-		generation: w.generation, inUse: 1, pending: map[string]cr.Message{}, memberRuntime: member}
+		generation: w.generation, stateDir: w.c.StateDir(), inUse: 1, pending: map[string]cr.Message{}, memberRuntime: member}
 	w.connections[slot] = c
 	go c.events(w.ctx)
 	return c, nil

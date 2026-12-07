@@ -54,8 +54,10 @@ export const bridgeContract = {
 
 export type ChatItem = { id: string; type: string; text?: string; phase?: string; artifactIds?: string[];
   content?: Array<{ type: string; text?: string; path?: string; url?: string; artifactId?: string; [key: string]: unknown }>; [key: string]: unknown };
+export type InputPosition = { itemId: string; at: number };
 export type ChatTurn = { id: string; status: string; items: ChatItem[]; itemsView?: string; startedAt?: number; completedAt?: number;
-  error?: { message: string } | null; artifacts?: ChatArtifact[]; fileRefs?: Record<string, string> };
+  error?: { message: string } | null; artifacts?: ChatArtifact[]; fileRefs?: Record<string, string>;
+  inputAfter?: Record<string, InputPosition> };
 export type ChatThread = { id: string; name?: string; preview?: string; cwd: string; projectId?: string; status: { type: string }; updatedAt: number; recencyAt?: number; pinned?: boolean; archived?: boolean; externalOwner?: boolean; model?: string; reasoningEffort?: string; account?:string };
 export type Project = { id: string; name: string; roots: Array<{ path: string }>; nativeId?:string };
 export type Catalog = { threads: ChatThread[]; projects: Project[]; otherProjects?:Project[]; pinned: ChatThread[]; nextCursor?: string | null; accounts: Array<{ name: string; default?: boolean }>; defaultAccount?: string; guiQuitAvailable?: boolean; defaultCwd: string; total?:number };
@@ -88,7 +90,7 @@ export type QueuedInput = {
   goal?: boolean;
   plan?: boolean;
 };
-export type RelayedInput = { id: string; text: string; observedTurnId?: string; sentAt: number; acceptedAt: number };
+export type RelayedInput = { id: string; text: string; observedTurnId?: string; afterItemId?: string; sentAt: number; acceptedAt: number };
 export type ChatHistory = ChatHistoryPage & {
   thread: ChatThread;
   queue: QueuedInput[];
@@ -195,6 +197,28 @@ export function mergeLiveTurn(turns: ChatTurn[], live?: LiveTurn): ChatTurn[] {
   if (finished && items.size === saved.items.length) return turns;
   const updated: ChatTurn = { ...saved, id: live.id, status: finished ? saved.status : live.status, items: [...items.values()] };
   return index < 0 ? [...turns, updated] : turns.map((turn, i) => i === index ? updated : turn);
+}
+
+// A reply can start streaming before a steer, then reach native history
+// after it. Use the observed reply only when it is still in this turn.
+export function orderTurnItems(items: ChatItem[], inputAfter: Record<string, InputPosition>) {
+  if (!Object.keys(inputAfter).length) return items;
+  const positions = new Map(items.map((item, index) => [item.id, index]));
+  const moved = new Set<string>();
+  const following = new Map<string, ChatItem[]>();
+  for (const [index, item] of items.entries()) {
+    if (item.type !== "userMessage") continue;
+    const reply = inputAfter[item.id]?.itemId;
+    const position = reply === undefined ? undefined : positions.get(reply);
+    if (position === undefined || position <= index || items[position].type === "userMessage") continue;
+    const group = following.get(items[position].id) ?? [];
+    group.push(item);
+    following.set(items[position].id, group);
+    moved.add(item.id);
+  }
+  if (!moved.size) return items;
+  for (const group of following.values()) group.sort((a, b) => inputAfter[a.id].at - inputAfter[b.id].at);
+  return items.flatMap(item => moved.has(item.id) ? [] : [item, ...(following.get(item.id) ?? [])]);
 }
 
 export type ChatModel = {

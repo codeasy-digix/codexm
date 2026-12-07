@@ -367,20 +367,60 @@ func TestWebChatOfficialLiveStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	until := time.Now().Add(8 * time.Second)
+	var replyID string
 	for {
 		activity := w.activity(id, "default")
-		if activity.Turn != nil && activity.Threads[id].State == "responding" &&
-			slices.ContainsFunc(activity.Turn.Items, func(item webLiveItem) bool {
+		if activity.Turn != nil && activity.Threads[id].State == "responding" {
+			index := slices.IndexFunc(activity.Turn.Items, func(item webLiveItem) bool {
 				return item.Streaming && item.Text == "완료 전에도 보이는 답변"
-			}) {
-			if !activity.AccountTurn || w.activity(id, "different-login").AccountTurn {
-				t.Fatal("observation must preserve the executing account for input")
+			})
+			if index >= 0 {
+				replyID = activity.Turn.Items[index].ID
+				if !activity.AccountTurn || w.activity(id, "different-login").AccountTurn {
+					t.Fatal("observation must preserve the executing account for input")
+				}
+				break
 			}
-			return
 		}
 		if time.Now().After(until) {
 			t.Fatalf("missing partial response before model completion: state=%+v turn=%+v", activity.Threads[id], activity.Turn)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+	const instruction = "Fixture input during the streamed reply"
+	receipt, err := call("web.send", map[string]any{"thread_id": id, "mode": "immediate", "text": instruction})
+	if err != nil || receipt["mode"] != "steer" {
+		t.Fatal("steer did not reach the streaming turn", receipt, err)
+	}
+	for _, status := range []string{"inProgress", "completed"} {
+		if status == "completed" {
+			f.once.Do(func() { close(f.release) })
+		}
+		for deadline := time.Now().Add(8 * time.Second); ; {
+			history, err := call("web.history", map[string]any{"thread_id": id})
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _ := json.Marshal(history["turns"])
+			var turns []WebTurn
+			if err := json.Unmarshal(data, &turns); err != nil {
+				t.Fatal(err)
+			}
+			if len(turns) == 1 && turns[0].Status == status {
+				sent := slices.ContainsFunc(turns[0].Items, func(raw json.RawMessage) bool {
+					var item struct{ ID, Type string }
+					_ = json.Unmarshal(raw, &item)
+					return item.Type == "userMessage" && strings.Contains(string(raw), instruction) &&
+						turns[0].InputAfter[item.ID].ItemID == replyID
+				})
+				if sent {
+					break
+				}
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the %s history lost the input's place after the streamed reply", status)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 	}
 }

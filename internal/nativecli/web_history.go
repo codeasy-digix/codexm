@@ -22,15 +22,16 @@ import (
 )
 
 type WebTurn struct {
-	ID          string            `json:"id"`
-	Status      string            `json:"status"`
-	StartedAt   *int64            `json:"startedAt"`
-	CompletedAt *int64            `json:"completedAt"`
-	Items       []json.RawMessage `json:"items"`
-	ItemsView   string            `json:"itemsView"`
-	Error       json.RawMessage   `json:"error,omitempty"`
-	Artifacts   []storedArtifact  `json:"artifacts,omitempty"`
-	FileRefs    map[string]string `json:"fileRefs,omitempty"`
+	ID          string                      `json:"id"`
+	Status      string                      `json:"status"`
+	StartedAt   *int64                      `json:"startedAt"`
+	CompletedAt *int64                      `json:"completedAt"`
+	Items       []json.RawMessage           `json:"items"`
+	ItemsView   string                      `json:"itemsView"`
+	Error       json.RawMessage             `json:"error,omitempty"`
+	Artifacts   []storedArtifact            `json:"artifacts,omitempty"`
+	FileRefs    map[string]string           `json:"fileRefs,omitempty"`
+	InputAfter  map[string]webInputPosition `json:"inputAfter,omitempty"`
 }
 
 // Read the native index and file identity without loading or parsing a rollout.
@@ -401,6 +402,7 @@ func (w *WebChat) historyPage(ctx context.Context, c *webConnection, p webParams
 	for i := range page.Data {
 		turn := &page.Data[i]
 		messages, err := webTurnMessages(itemsCtx, c, p.Thread, turn.ID)
+		turn.InputAfter = readWebInputOrder(webInputOrderPath(w.c.StateDir(), p.Thread, turn.ID))
 		if err != nil {
 			stable = false
 			continue // Keep the native summary available while the item source catches up.

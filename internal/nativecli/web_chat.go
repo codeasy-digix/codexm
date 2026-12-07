@@ -114,6 +114,7 @@ type webConnection struct {
 	loginName  string
 	login      accounts.LoginIdentity
 	generation uint64
+	stateDir   string
 	// The connection pool lock guards usage and retirement.
 	inUse         int
 	retiring      bool
