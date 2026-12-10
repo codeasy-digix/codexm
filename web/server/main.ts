@@ -16,7 +16,7 @@ import { deleteArtifacts, serveArtifact } from "./artifacts";
 import { serveUpload } from "./uploads";
 import { LocalTerminal } from "./local-terminal";
 import { WebChatOwnership, assignedChatMethods, webMemberMethods, webThreadMethods } from "./ownership";
-import { bridgeContract, chatTitle, type ChatThread } from "../imports/contracts/web";
+import { bridgeContract, chatIdFromPath, chatTitle, type ChatThread } from "../imports/contracts/web";
 import { emptyChatSettings, parseChatSettingsPatch, type ChatSettings } from "../imports/contracts/chat-settings";
 import { readChatDefaults, saveChatDefaults } from "./chat-defaults";
 
@@ -58,6 +58,7 @@ const pushes = (() => {
   }
 })();
 const connections = new Map<string, Meteor.Connection>();
+const historyChanges = new EventEmitter().setMaxListeners(0);
 const chatDefaultsChanges = new EventEmitter().setMaxListeners(0);
 const methods = new Map<string, { mutation: boolean; model: boolean }>();
 const internalMethods = new Set(["web.completions", "web.historyVersion", "web.historySources", "web.historyPage",
@@ -415,6 +416,8 @@ Meteor.methods({
         operation,
         spec.mutation,
       );
+      if (spec.mutation && typeof params.thread_id === "string" && webThreadMethods.has(method))
+        historyChanges.emit(params.thread_id);
       if (!spec.mutation && method.startsWith("web.")) owner(this.connection?.id);
       if (method === "web.activity") {
         result.threads = Object.fromEntries(Object.entries(result.threads ?? {}).filter(([id]) => ownership.owns(principal, id, assigned)));
@@ -442,6 +445,37 @@ Meteor.methods({
     }
   },
 });
+// Publish an invalidation, never a transcript. Browsers keep the native page
+// cursor and fetch only the delta through the existing authorized Mongo read.
+Meteor.publish("codexm.chatChanges", async function (thread: string) {
+  const connection = this.connection.id;
+  const session = identity(connection);
+  if (typeof thread !== "string" || !thread || chatIdFromPath("/chat/" + thread) !== thread) throw chatNotFound();
+  let stopped = false, sequence = 0, lastRevision = "";
+  const notify = (revision?: string) => {
+    if (stopped || revision && revision === lastRevision) return;
+    try {
+      const current = identity(connection);
+      if (current.principal !== session.principal || current.browser !== session.browser ||
+          !ownership.owns(current.principal, thread, auth.assignedThread(current.principal))) {
+        this.error(chatNotFound());
+        return;
+      }
+    } catch { this.error(chatNotFound()); return; }
+    if (revision) lastRevision = revision;
+    this.changed("codexm_history_watch", thread, { sequence: ++sequence });
+  };
+  this.onStop(() => { stopped = true; historyChanges.off(thread, notify); });
+  if (!await ownership.permits(session.principal, thread, auth.assignedThread(session.principal))) throw chatNotFound();
+  if (stopped) return;
+  const current = identity(connection);
+  if (current.principal !== session.principal || current.browser !== session.browser ||
+      !ownership.owns(current.principal, thread, auth.assignedThread(current.principal))) throw chatNotFound();
+  this.added("codexm_history_watch", thread, { sequence: 0 });
+  historyChanges.on(thread, notify);
+  this.ready();
+});
+
 Meteor.publish("codexm.state", function () {
   const { principal, browser } = identity(this.connection.id);
   const defaultsChanged = (values: ChatSettings) => {
@@ -561,7 +595,11 @@ Meteor.startup(async () => {
       return;
     }
     await historyCache.refresh(
-      () => bridge.call("web.historySources"),
+      async () => {
+        const sources: Array<{ thread: string; revision: string }> = await bridge.call("web.historySources");
+        for (const source of sources) historyChanges.emit(source.thread, source.revision);
+        return sources;
+      },
       (source, cursor) => bridge.call("web.historyPage", { thread_id: source.thread, history_revision: source.revision, cursor }),
       () => bridge.busy,
     ).catch(() => { /* The next scan resumes from its last durable cursor. */ });

@@ -93,6 +93,7 @@ test("native workspace catalog, selection, drafts and goals survive browser navi
   await expect(attached).toBeVisible();
   await expect.poll(() => attached.evaluate(img => (img as HTMLImageElement).naturalWidth)).toBe(1);
 
+  await page.locator(".assistant-message .chat-file-video").first().scrollIntoViewIfNeeded();
   const video = page.locator(".assistant-message video");
   await expect(video).toBeVisible();
   await expect.poll(() => video.evaluate(element => (element as HTMLVideoElement).duration)).toBe(1.5);

@@ -7,7 +7,7 @@ const emptyFiles: ChatArtifact[] = [];
 const emptyRefs = new Map<string, string>();
 
 export function useChatFiles(ready: boolean, online: boolean, thread: string, turns: ChatTurn[] | undefined, open: boolean) {
-  const [seen, setSeen] = useState(() => new Map<string, ChatArtifact[]>());
+  const [listing, setListing] = useState<{ thread: string; files: ChatArtifact[] }>();
   const [result, setResult] = useState<{ thread: string; error?: string }>();
   const attempt = useRef(0);
   const signature = useMemo(() => {
@@ -18,7 +18,7 @@ export function useChatFiles(ready: boolean, online: boolean, thread: string, tu
       }
     }
   }, [turns]);
-  const listed = seen.get(thread);
+  const listed = listing?.thread === thread ? listing.files : undefined;
   const { files, refs } = useMemo(() => {
     if (!ready) return { files: emptyFiles, refs: emptyRefs };
     const byID = new Map<string, ChatArtifact>();
@@ -28,22 +28,16 @@ export function useChatFiles(ready: boolean, online: boolean, thread: string, tu
       for (const [path, id] of Object.entries(turn.fileRefs ?? {})) refs.set(path, id);
     }
     for (const file of listed ?? []) byID.set(file.id, file);
-    return { files: [...byID.values()], refs };
+    return { files: byID.size ? [...byID.values()] : emptyFiles, refs: refs.size ? refs : emptyRefs };
   }, [ready, turns, listed]);
 
   function save(id: string, files: ChatArtifact[]) {
-    setSeen(previous => {
-      if (JSON.stringify(previous.get(id)) === JSON.stringify(files)) return previous;
-      const next = new Map(previous);
-      next.delete(id);
-      next.set(id, files);
-      if (next.size > 12) next.delete(next.keys().next().value!);
-      return next;
-    });
+    setListing({ thread: id, files });
   }
 
   useEffect(() => {
-    if (!ready) { setSeen(new Map()); setResult(undefined); return; }
+    setListing(previous => ready && previous?.thread === thread ? previous : undefined);
+    if (!ready) { setResult(undefined); return; }
     if (!online || !thread || (!open && !signature)) return;
     const token = ++attempt.current;
     setResult(undefined);
@@ -69,18 +63,51 @@ export function useChatFiles(ready: boolean, online: boolean, thread: string, tu
   };
 }
 
+// Keep the link and its layout while releasing an off-screen media element.
+export function MediaPreview({ src, alt, video = false }: { src: string; alt: string; video?: boolean }) {
+  const holder = useRef<HTMLSpanElement>(null);
+  const size = useRef<{ width: number; height: number }>(undefined);
+  const position = useRef(0);
+  const [near, setNear] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  useEffect(() => {
+    const node = holder.current!;
+    const root = node.closest(".message-scroll");
+    if (!root || typeof IntersectionObserver === "undefined") { setNear(true); return; }
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) {
+        const media = node.querySelector("video");
+        if (media) position.current = media.currentTime;
+        const rect = node.getBoundingClientRect();
+        if (rect.width && rect.height) size.current = { width: rect.width, height: rect.height };
+      }
+      setNear(entry.isIntersecting);
+    }, { root, rootMargin: "700px 0px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  const mounted = near || playing;
+  return <span className="media-preview" ref={holder} style={mounted ? undefined : size.current ?? { minHeight: 24, minWidth: 24 }}>
+    {mounted && (video ? <video controls playsInline preload="metadata" src={src} aria-label={alt}
+      onLoadedMetadata={e => { if (position.current) e.currentTarget.currentTime = position.current; }}
+      onPlay={() => setPlaying(true)} onPause={e => { position.current = e.currentTarget.currentTime; setPlaying(false); }}
+      onEnded={() => { position.current = 0; setPlaying(false); }} /> :
+      <img src={src} alt={alt} loading="lazy" decoding="async" referrerPolicy="no-referrer" />)}
+  </span>;
+}
+
 export function FileLink({ thread, file, preview = false, label, alt }: {
   thread: string; file: ChatArtifact; preview?: boolean; label?: React.ReactNode; alt?: string;
 }) {
   const href = artifactURL(thread, file.id);
   const kind = preview && artifactPreview(file.mime);
   const link = <a className="chat-file-link" href={href} download={file.name}>
-    {kind === "image" && <img key={file.version} src={href} alt={alt || file.name} loading="lazy" />}
+    {kind === "image" && <MediaPreview key={file.version} src={href} alt={alt || file.name} />}
     <span>{label || file.name}</span>
   </a>;
   if (kind !== "video") return link;
   return <span className="chat-file-video">
-    <video key={file.version} controls playsInline preload="metadata" src={href} aria-label={alt || file.name} />
+    <MediaPreview key={file.version} video src={href} alt={alt || file.name} />
     {link}
   </span>;
 }

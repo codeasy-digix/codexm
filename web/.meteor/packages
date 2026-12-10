@@ -1,6 +1,7 @@
 meteor-base
 webapp
 ddp-client
+ejson
 ddp-server
 tracker
 reactive-var

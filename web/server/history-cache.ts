@@ -113,6 +113,12 @@ export class ChatHistoryCache {
     return historyBasis(params) ? pageDelta(saved.page, revision, { turns: [] }) : saved.page;
   }
 
+  private prefetchDelta(page: ChatHistoryPage, revision: string, basis: HistoryBasis) {
+    const patch = pageDelta(page, revision, basis);
+    // Large speculative pages stay in MongoDB until the user selects the chat.
+    return Buffer.byteLength(JSON.stringify(patch)) <= 256 * 1024 ? patch : null;
+  }
+
   // Prefetch only the latest page. An open chat, a write, or the existing
   // backfill for this thread takes precedence over speculative work.
   async prefetch(
@@ -131,12 +137,12 @@ export class ChatHistoryCache {
         if (!revision || !revisionPattern.test(revision)) return null;
         if (revision === basis.revision) return { turns: [], sync: { revision, unchanged: true } };
         const cached = await this.load(key);
-        if (cached?.revision === revision) return pageDelta(cached.page, revision, basis);
+        if (cached?.revision === revision) return this.prefetchDelta(cached.page, revision, basis);
         const fetched = await nativePage(key.thread, revision);
         if (fetched?.historyRevision !== revision || !fetched.turns?.length) return null;
         const page = { turns: fetched.turns, nextCursor: fetched.nextCursor };
         await this.save(key, revision, page);
-        return pageDelta(page, revision, basis);
+        return this.prefetchDelta(page, revision, basis);
       });
     } finally { this.prefetching = false; }
   }

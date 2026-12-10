@@ -68,7 +68,7 @@ export function App() {
   const [dialog,setDialog]=useState<Dialog|null>(null),[menu,setMenu]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
   const [formName,setFormName]=useState(""),[formPath,setFormPath]=useState(""),[formProject,setFormProject]=useState(""),[formBusy,setFormBusy]=useState(false);
   const [formAccount,setFormAccount]=useState("default");
-  const catalogState=useCatalog(ready,query,project,section==="archived",threadId,access.online);
+  const catalogState=useCatalog(ready,query,project,section,threadId,access.online);
   const {catalog}=catalogState;
   const accounts: Catalog["accounts"] = catalog?.accounts || data.snapshot?.accounts || [];
   const defaultAccount = catalog?.defaultAccount || accounts.find(candidate => candidate.default)?.name;
@@ -96,7 +96,9 @@ export function App() {
   const newChatReady = settingsLoaded && !!catalog && (!project || !!selectedProject);
   const chatState=useChatHistory(ready, selected, readAccount, access.online, access.principal, access.historyScope);
   const history=chatState.history?.thread.id===selected?.id?chatState.history:undefined;
-  const fileState = useChatFiles(ready, access.online, selected?.id ?? "", history?.turns, dialog?.kind === "files" && dialog.chat.id === selected?.id);
+  const displayTurns = chatState.past?.page.turns ?? history?.turns;
+  const olderCursor = (chatState.past?.page ?? history)?.nextCursor;
+  const fileState = useChatFiles(ready, access.online, selected?.id ?? "", displayTurns, dialog?.kind === "files" && dialog.chat.id === selected?.id);
   const activity = useChatActivity(ready, selected?.id || "", readAccount);
   const pending = activity.pending ?? history?.pending ?? [];
   const blocking = pending.find(request => request.params.isBlocking !== false);
@@ -121,7 +123,7 @@ export function App() {
   for (const p of projects) projectNames.set(p.name, (projectNames.get(p.name) ?? 0) + 1);
   const workspace = useRef<HTMLDivElement>(null);
   const { scroll, viewed, showLatest, toLatest, onScroll, loadOlder } = useChatViewport(
-    selected, !!history, chatState.olderRevision, history?.nextCursor ? chatState.loadOlder : undefined,
+    selected, !!history, chatState.olderRevision, olderCursor ? chatState.loadOlder : undefined, chatState.past?.cursors.at(-1),
   );
   useMobileSidebarSwipe(workspace, ready && !desktop && !dialog && !menu, sidebar, setSidebar);
   const first=new Date().getHours()<12?"무엇부터 시작할까요?":"어떤 작업을 이어갈까요?";
@@ -140,9 +142,7 @@ export function App() {
   const terminalProject = threadId ? selected?.projectId ?? history?.thread.projectId ?? "" : project;
   const modelState = useChatModels(ready && access.online && accountAvailable &&
     ((!!selected && !isArchived) || dialog?.kind === "settings"), account, history?.loginGeneration);
-  const displayChats = useMemo(() => section === "pinned" ? (catalog?.pinned ?? []).filter(c =>
-    `${chatTitle(c)} ${c.cwd}`.toLowerCase().includes(query.toLowerCase())) : catalog?.threads ?? [],
-  [section, query, catalog?.pinned, catalog?.threads]);
+  const displayChats = useMemo(() => catalog?.threads ?? [], [catalog?.threads]);
   useHistoryPrefetch(chatList, displayChats, threadId, sidebarOpen, ready && access.online, access.principal, chatState.prefetch);
 
   // App mounts for each authenticated principal. Only its entry route can restore a chat.
@@ -323,7 +323,7 @@ export function App() {
   }
   async function mutate(method:string,params:Record<string,unknown>) {
     setError("");const result=await call(method,{account,...params},crypto.randomUUID());
-    void catalogState.refresh(undefined,true);return result;
+    void catalogState.refresh();return result;
   }
   async function submitDialog(e:React.FormEvent) {
     e.preventDefault();if(!dialog||formBusy)return;setFormBusy(true);setError("");
@@ -386,7 +386,7 @@ export function App() {
       </div>
       <nav className="sections" aria-label="채팅 분류">
         <button aria-pressed={section==="chats"} onClick={()=>filter("chats")}><span aria-hidden="true">◷</span>전체 채팅</button>
-        <button aria-label="고정" aria-pressed={section==="pinned"} onClick={()=>filter("pinned")}><span aria-hidden="true">◇</span>고정 <small>{catalog?.pinned.length||0}</small></button>
+        <button aria-label="고정" aria-pressed={section==="pinned"} onClick={()=>filter("pinned")}><span aria-hidden="true">◇</span>고정 <small>{catalog?.pinnedCount ?? 0}</small></button>
         <button aria-pressed={section==="archived"} onClick={()=>filter("archived")}><span aria-hidden="true">▤</span>보관함</button>
       </nav></>}
       {access.admin && section === "chats" && <div className="project-filter">
@@ -410,7 +410,12 @@ export function App() {
           onCommand={command => { setSidebar(false); openDialog({ kind: "command", command, chat, account: chat.account || "default" }); }} />)}
         {!displayChats.length&&catalog&&!catalogState.loading&&<p className="muted empty-list">표시할 채팅이 없습니다.</p>}
         {catalogState.error&&<p role="alert" className="inline-error">{catalogState.error}</p>}
-        {section!=="pinned"&&catalog?.nextCursor&&<button className="load-more" disabled={catalogState.loading} onClick={()=>void catalogState.refresh(catalog.nextCursor)}>채팅 더 보기</button>}
+        {(catalog?.previousCursor || catalog?.nextCursor) && <nav className="catalog-pages" aria-label="채팅 목록 페이지">
+          {catalog.previousCursor && <button className="load-more" disabled={!access.online || catalogState.loading}
+            onClick={() => catalogState.go(catalog.previousCursor!)}>이전 채팅 목록</button>}
+          {catalog.nextCursor && <button className="load-more" disabled={!access.online || catalogState.loading}
+            onClick={() => catalogState.go(catalog.nextCursor!)}>채팅 더 보기</button>}
+        </nav>}
       </div>
       <div className="sidebar-footer"><button onClick={() => { setSidebar(false); openDialog({ kind: "settings" }); }}>설정</button></div>
     </aside>
@@ -463,12 +468,16 @@ export function App() {
       <div className="message-pane">
         <div id="chat-transcript" className="message-scroll" ref={scroll} tabIndex={-1} aria-label="대화 내용" onScroll={e=>onScroll(e.currentTarget)}>
           {selected?<div className="message-inner">
-            {history?.nextCursor&&<button className="older-button" disabled={chatState.loadingOlder} onClick={()=>void loadOlder()}>{chatState.loadingOlder?"이전 메시지를 불러오는 중…":"이전 메시지 불러오기"}</button>}
+            {chatState.past && <nav className="history-pages" aria-label="대화 이력 페이지">
+              <button type="button" disabled={chatState.loadingOlder} onClick={() => void chatState.newer()}>더 최근 메시지</button>
+              <button type="button" onClick={() => { chatState.showLatestPage(); toLatest(selected.id); }}>최신 대화 보기</button>
+            </nav>}
+            {olderCursor&&<button className="older-button" disabled={chatState.loadingOlder} onClick={()=>void loadOlder()}>{chatState.loadingOlder?"이전 메시지를 불러오는 중…":"이전 메시지 불러오기"}</button>}
             {chatState.loading&&<p className="loading-message" role="status">최근 대화를 불러오는 중…</p>}
             {chatState.error&&<p role="alert" className="inline-error">{chatState.error}</p>}
-            {(!!turns.length || !!history?.relayedInputs?.length) && <ChatMessages thread={selected.id} turns={turns} account={account}
+            {(!!displayTurns?.length || !!turns.length || !!history?.relayedInputs?.length) && <ChatMessages key={selected.id} thread={selected.id} turns={chatState.past?.page.turns ?? turns} account={account}
               external={history?.thread.externalOwner} liveTurnId={liveTurnId}
-              relayedInputs={history?.relayedInputs} hasOlder={!!history?.nextCursor} cwd={selected.cwd} files={fileState.files} refs={fileState.refs}/>}
+              relayedInputs={history?.relayedInputs} hasOlder={!!olderCursor} pastPage={!!chatState.past} cwd={selected.cwd} files={fileState.files} refs={fileState.refs}/>}
             {history&&!turns.length&&!history.relayedInputs?.length&&<div className="empty-conversation"><h2>{isArchived?"보관된 대화입니다":"표시할 메시지가 없습니다"}</h2><p>{isArchived?"현재 Codex 원본에서 조회되는 메시지가 없습니다.":"요청을 입력하면 이 대화에서 작업을 이어갑니다."}</p></div>}
           </div>:path !== "/" ? <div className="message-inner">
             {(openError || !threadId)
@@ -482,6 +491,7 @@ export function App() {
         </div>
         {selected && showLatest && <button type="button" className="chat-to-latest" aria-label="맨 아래로" title="맨 아래로"
           aria-controls="chat-transcript" onClick={() => {
+            if (chatState.past) chatState.showLatestPage();
             toLatest(selected.id);
             scroll.current?.focus({ preventScroll: true });
           }}>
@@ -517,6 +527,7 @@ export function App() {
         onCommand={command => openDialog({ kind: "command", chat, command, account })}
         onQueueChanged={() => void chatState.refresh()}
         onSent={id => {
+          if (chatState.past) chatState.showLatestPage();
           toLatest(chat.id);
           if (id && id !== chat.id) {
             navigate(id, true);

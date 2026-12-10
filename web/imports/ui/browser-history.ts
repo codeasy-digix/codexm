@@ -1,4 +1,4 @@
-import type { Transcript } from "./recent-history";
+import { fitsHistoryWindow, historyWindowBytes, type Transcript } from "./recent-history";
 
 const database = "codexm-recent-history";
 const transcripts = "transcripts";
@@ -10,8 +10,19 @@ let opening: Promise<IDBDatabase | undefined> | undefined;
 function openHistory() {
   return opening ??= new Promise<IDBDatabase | undefined>(resolve => {
     try {
-      const request = indexedDB.open(database, 1);
-      request.onupgradeneeded = () => {
+      const request = indexedDB.open(database, 2);
+      request.onupgradeneeded = event => {
+        if (event.oldVersion === 1) {
+          const store = request.transaction!.objectStore(transcripts);
+          const scan = store.index("recency").openKeyCursor();
+          scan.onsuccess = () => {
+            const row = scan.result;
+            if (!row) return;
+            if ((row.key as number[])[1] > historyWindowBytes) store.delete(row.primaryKey);
+            row.continue();
+          };
+          return;
+        }
         const store = request.result.createObjectStore(transcripts, { keyPath: ["scope", "thread"] });
         store.createIndex("scope", "scope");
         store.createIndex("recency", ["used", "bytes"]);
@@ -35,7 +46,7 @@ export async function readBrowserHistory(scope: string, thread: string): Promise
       const request = db.transaction(transcripts).objectStore(transcripts).get([scope, thread]);
       request.onsuccess = () => {
         const row: SavedTranscript | undefined = request.result;
-        resolve(row?.scope === scope && row.thread === thread && Array.isArray(row.page?.turns) ? row.page : undefined);
+        resolve(row?.scope === scope && row.thread === thread && Array.isArray(row.page?.turns) && fitsHistoryWindow(row.page) ? row.page : undefined);
       };
       request.onerror = () => resolve(undefined);
     });
@@ -43,7 +54,7 @@ export async function readBrowserHistory(scope: string, thread: string): Promise
 }
 
 export async function saveBrowserHistory(scope: string, thread: string, page: Transcript, bytes: number) {
-  if (!scope || bytes > maxBytes || !page.turns.length) return;
+  if (!scope || bytes > historyWindowBytes || !page.turns.length || !fitsHistoryWindow(page)) return;
   const db = await openHistory();
   if (!db) return;
   try {

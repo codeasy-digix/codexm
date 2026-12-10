@@ -44,6 +44,25 @@ const documents = new Map<string, Data>();
     return new Map();
   },
 });
+const historyListeners = new Map<string, () => void>();
+(Meteor as any).connection.registerStoreClient("codexm_history_watch", {
+  update(message: Data) {
+    if (message.msg === "changed") historyListeners.get(message.id)?.();
+  },
+  saveOriginals() {},
+  retrieveOriginals() { return new Map(); },
+});
+export function watchChatHistory(thread: string, changed: () => void) {
+  historyListeners.set(thread, changed);
+  const subscription = Meteor.subscribe("codexm.chatChanges", thread, {
+    onStop(error: unknown) { if (error && historyListeners.get(thread) === changed) changed(); },
+  });
+  return () => {
+    if (historyListeners.get(thread) === changed) historyListeners.delete(thread);
+    subscription.stop();
+  };
+}
+
 export const useStateData = () =>
   useSyncExternalStore(
     (cb) => {

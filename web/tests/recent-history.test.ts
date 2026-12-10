@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ChatThread, ChatTurn } from "../imports/contracts/web";
-import { RecentHistory, transcriptBasis, updateTranscript } from "../imports/ui/recent-history";
+import { fitsHistoryWindow, historyWindowBytes, RecentHistory, transcriptBasis, updateTranscript } from "../imports/ui/recent-history";
 import { ChatHistoryCache } from "../server/history-cache";
 import type { CacheDatabase } from "../server/cache-database";
 
@@ -86,4 +86,24 @@ test("prefetch reads a cold latest page, keeps a fresh revision, and returns onl
   assert.equal(reads, 2);
   assert.equal(await cache.prefetch(request, async () => null, nativePage), null);
   assert.equal(reads, 2);
+});
+
+test("moving latest pages stay bounded and retain an exact cursor into older history", () => {
+  let page;
+  for (let end = 8; end <= 150; end++) {
+    const turns = Array.from({ length: 8 }, (_, k) => turn(String(end - 8 + k)));
+    page = updateTranscript(page, { ...metadata, turns, nextCursor: "before-" + turns[0].id })!;
+    assert.ok(fitsHistoryWindow(page));
+    assert.equal(page.nextCursor, "before-" + page.turns[0].id);
+  }
+  assert.equal(fitsHistoryWindow({ turns: [turn("big", "x".repeat(historyWindowBytes))] }), false);
+});
+
+test("oversized prefetches leave the data available to a foreground read", async () => {
+  const cache = new ChatHistoryCache({ get: () => undefined } as unknown as CacheDatabase);
+  const revision = "b".repeat(64);
+  const page = { turns: [turn("big", "x".repeat(300_000))], historyRevision: revision };
+  assert.equal(await cache.prefetch({ thread_id: thread.id }, async () => revision, async () => page), null);
+  const foreground = await cache.read({ thread_id: thread.id }, async () => ({ ...metadata, ...page }));
+  assert.equal(foreground.turns?.[0].items[0].text?.length, 300_000);
 });

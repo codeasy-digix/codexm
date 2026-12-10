@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { call } from "../../client/data";
 import type { ChatItem } from "../contracts/web";
 
@@ -101,42 +101,42 @@ function RawWorkItem({ item }: { item: ChatItem }) {
   </details>;
 }
 
-export function ChatWorkItem({ entry, thread, turn, account }: { entry: WorkItemEntry; thread: string; turn: string; account: string }) {
-  const [open, setOpen] = useState(false);
-  const [full, setFull] = useState<ChatItem>();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const item = full ?? entry.item;
-  const command = item.type === "commandExecution" ? displayCommand(item) : "";
-  const status = asText(item.status);
-  const statusLabel = Object.hasOwn(statuses, status) ? statuses[status] : status;
+type WorkProps = { entry: WorkItemEntry; thread: string; turn: string; account: string };
 
-  async function expand(nextOpen: boolean) {
-    setOpen(nextOpen);
-    if (!nextOpen || !entry.outputDeferred || full || loading) return;
-    setLoading(true);
-    setError("");
-    try {
-      const reply = await call<{ data: WorkItemEntry[] }>("web.item", { thread_id: thread, turn_id: turn, item_id: item.id, account });
-      const loaded = reply.data.find(({ item: candidate }) => candidate.id === item.id);
+function ExpandedWorkItem({ entry, thread, turn, account }: WorkProps) {
+  const [full, setFull] = useState<ChatItem>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!entry.outputDeferred) return;
+    let current = true;
+    const itemId = entry.item.id;
+    void call<{ data: WorkItemEntry[] }>("web.item", { thread_id: thread, turn_id: turn, item_id: itemId, account }).then(reply => {
+      if (!current) return;
+      const loaded = reply.data.find(row => row.item.id === itemId);
       if (!loaded) throw new Error("이 작업의 출력을 확인할 수 없습니다.");
       setFull(loaded.item);
-    } catch (reason) {
-      setError((reason as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }
+    }).catch(reason => { if (current) setError((reason as Error).message); });
+    return () => { current = false; };
+  }, [entry.item.id, entry.outputDeferred, account, thread, turn]);
+  const item = full ?? entry.item;
+  if (error) return <p role="alert">{error}</p>;
+  if (entry.outputDeferred && !full) return <p className="muted" role="status">출력을 불러오는 중…</p>;
+  return <>
+    <WorkOutput item={item} command={item.type === "commandExecution" ? displayCommand(item) : ""} />
+    {item.type !== "reasoning" && item.type !== "agentMessage" && <RawWorkItem item={item} />}
+  </>;
+}
 
+export function ChatWorkItem(props: WorkProps) {
+  const [open, setOpen] = useState(false);
+  const item = props.entry.item;
+  const status = asText(item.status);
+  const statusLabel = Object.hasOwn(statuses, status) ? statuses[status] : status;
   return <details className="tool-item" onToggle={event => {
-    if (event.target === event.currentTarget) void expand(event.currentTarget.open);
+    if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
   }}>
-    <summary><span>{detailTitle(item, command)}</span>{statusLabel && <small>{statusLabel}</small>}</summary>
-    {open && <div className="tool-item-body">
-      {loading ? <p className="muted" role="status">출력을 불러오는 중…</p> : error ? <p role="alert">{error}</p> : <>
-        <WorkOutput item={item} command={command} />
-        {item.type !== "reasoning" && item.type !== "agentMessage" && <RawWorkItem item={item} />}
-      </>}
-    </div>}
+    <summary><span>{detailTitle(item, item.type === "commandExecution" ? displayCommand(item) : "")}</span>
+      {statusLabel && <small>{statusLabel}</small>}</summary>
+    {open && <div className="tool-item-body"><ExpandedWorkItem {...props} /></div>}
   </details>;
 }

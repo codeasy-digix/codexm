@@ -6,6 +6,7 @@ type Layout = { width: number; height: number; extent: number };
 type SavedView = { chat: ChatThread; top: number; bottom: boolean };
 type View = {
   thread: string;
+  page?: string;
   following: boolean;
   layout?: Layout;
   top: number;
@@ -61,7 +62,7 @@ function shouldAlignAfterResize(node: HTMLDivElement, view: View) {
 }
 
 export function useChatViewport(
-  chat: ChatThread | null, loaded: boolean, olderRevision: number, fetchOlder?: () => Promise<boolean>,
+  chat: ChatThread | null, loaded: boolean, olderRevision: number, fetchOlder?: () => Promise<boolean>, page?: string,
 ) {
   const scroll = useRef<HTMLDivElement>(null);
   const viewed = useRef(new Map<string, SavedView>());
@@ -75,15 +76,15 @@ export function useChatViewport(
       view.anchor = view.following ? undefined : readingAnchor(node);
     }
     viewed.current.delete(chat.id);
-    viewed.current.set(chat.id, { chat, top: view.top, bottom: view.following });
+    viewed.current.set(chat.id, { chat, top: view.page ? 0 : view.top, bottom: view.page ? true : view.following });
     if (viewed.current.size > 12) viewed.current.delete(viewed.current.keys().next().value!);
     setAwayFromBottom(nearBottom(node) ? "" : chat.id);
   }, []);
 
   useLayoutEffect(() => {
     const thread = chat?.id ?? "";
-    if (current.current.thread !== thread) {
-      current.current = { thread, following: true, top: 0 };
+    if (current.current.thread !== thread || current.current.page !== page) {
+      current.current = { thread, page, following: true, top: 0 };
       setAwayFromBottom("");
     }
     const node = scroll.current;
@@ -95,7 +96,7 @@ export function useChatViewport(
     }
     if (!loaded) return;
     if (!view.layout) {
-      const saved = viewed.current.get(thread);
+      const saved = page ? undefined : viewed.current.get(thread);
       view.following = saved?.bottom ?? true;
       node.scrollTop = view.following ? node.scrollHeight : saved?.top ?? 0;
       record(node, view, chat, true);
@@ -104,7 +105,7 @@ export function useChatViewport(
       align(node, view, true);
       record(node, view, chat, false);
     }
-  }, [chat, loaded, olderRevision, record]);
+  }, [chat, loaded, olderRevision, page, record]);
 
   useLayoutEffect(() => {
     const node = scroll.current;
@@ -126,7 +127,7 @@ export function useChatViewport(
       window.removeEventListener("resize", onResize);
       observer.disconnect();
     };
-  }, [chat, loaded, record]);
+  }, [chat, loaded, page, record]);
 
   async function loadOlder() {
     const view = current.current;
@@ -150,7 +151,7 @@ export function useChatViewport(
     if (Math.max(0, node.scrollTop) === view.top) return;
     view.following = nearBottom(node);
     record(node, view, chat, true);
-    if (node.scrollTop < 90) void loadOlder();
+    if (!page && node.scrollTop < 90) void loadOlder();
   }
 
   const toLatest = useCallback((thread: string) => {

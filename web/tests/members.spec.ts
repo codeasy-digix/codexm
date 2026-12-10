@@ -152,7 +152,7 @@ test("signing out lets the next login restore its own chat and keeps incoming ch
   await expect(page.getByRole("button", { name: "새 채팅", exact: true })).toBeEnabled();
   const memberChat = await create(page, "MEMBER_RESTORE_AFTER_SIGNOUT");
   const hasSavedMemberChat = () => page.evaluate(thread => new Promise<boolean>(resolve => {
-    const db = indexedDB.open("codexm-recent-history", 1);
+    const db = indexedDB.open("codexm-recent-history");
     db.onerror = () => resolve(false);
     db.onsuccess = () => {
       if (!db.result.objectStoreNames.contains("transcripts")) { db.result.close(); resolve(false); return; }
@@ -235,6 +235,14 @@ test("an assigned login opens one existing native chat and can work only there",
     expect(userId).toMatch(/^[a-f0-9]{64}$/);
     expect((await call(page, "web.catalog")).result?.threads.map((t: { id: string }) => t.id)).toEqual([data.catchup]);
     expect((await call(page, "web.catalog", { archived: true })).result?.threads).toEqual([]);
+    expect((await call(page, "web.catalog", { section: "chats" })).result.threads.map((t: { id: string }) => t.id)).toEqual([data.catchup]);
+    const deniedWatch = await page.evaluate(thread => new Promise(resolve => {
+      const sub = (window as any).Meteor.subscribe("codexm.chatChanges", thread, {
+        onReady() { sub.stop(); resolve("ready"); },
+        onStop(error: any) { resolve(error?.error); },
+      });
+    }), data.archived);
+    expect(deniedWatch).toBe("chat_not_found");
     const request_id = "assigned-receipt-verification";
     expect((await call(page, "web.sendStatus", { thread_id: data.catchup, request_id })).result?.status).toBe("unknown");
     expect((await call(page, "web.sendStatus", { thread_id: data.archived, request_id })).code).toBe("chat_not_found");

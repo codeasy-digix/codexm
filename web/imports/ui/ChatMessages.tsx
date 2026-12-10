@@ -1,10 +1,10 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import type { Link, Parent, Root, RootContent, Text } from "mdast";
 import remarkGfm from "remark-gfm";
 import { call, connectionAvailable } from "../../client/data";
 import { artifactURL, orderTurnItems, type ChatArtifact, type ChatItem, type ChatTurn, type RelayedInput } from "../contracts/web";
-import { FileLink } from "./ChatFiles";
+import { FileLink, MediaPreview } from "./ChatFiles";
 import { ChatWorkItem, type WorkItemEntry } from "./ChatWorkItem";
 
 const markdownComponents: Components = {
@@ -25,78 +25,74 @@ export function inputText(content?: Array<{type: string; text?: string}>) {
 
 type WorkPage = { data: WorkItemEntry[]; nextCursor?: string | null; cursor?: string };
 
+type WorkProps = { thread: string; turn: ChatTurn; account: string; active: boolean };
+
+function WorkPageView({ thread, turn, account, active }: WorkProps) {
+  const [cursors, setCursors] = useState<string[]>([]);
+  const cursor = cursors.at(-1);
+  const [page, setPage] = useState<WorkPage>();
+  const following = useRef(true);
+  const nextPage = useRef<{ cursor?: string; next?: string | null }>(undefined);
+  const previouslyActive = useRef(active);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let cancelled = false, reading = false;
+    const read = async () => {
+      if (reading || !connectionAvailable()) return;
+      reading = true;
+      try {
+        const result = await call<WorkPage>("web.items", { thread_id: thread, turn_id: turn.id, account, cursor });
+        if (!cancelled) {
+          nextPage.current = { cursor, next: result.nextCursor };
+          setPage({ ...result, cursor });
+          setError("");
+        }
+      } catch (e) { if (!cancelled) setError((e as Error).message); }
+      finally { reading = false; }
+    };
+    const refreshPage = (follow: boolean) => {
+      if (document.hidden || reading || !connectionAvailable()) return;
+      const tail = nextPage.current;
+      if (follow && following.current && tail?.cursor === cursor && tail?.next && !cursors.includes(tail.next)) {
+        setCursors(list => [...list, tail.next!]);
+      } else void read();
+    };
+    // Follow new work while the accordion is open. Looking back through its
+    // pages disables following without retaining old command output.
+    const visible = () => refreshPage(active);
+    if (previouslyActive.current && !active) refreshPage(true);
+    else void read();
+    previouslyActive.current = active;
+    const timer = active ? setInterval(visible, 2500) : undefined;
+    document.addEventListener("visibilitychange", visible);
+    return () => { cancelled = true; clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
+  }, [thread, turn.id, account, cursor, cursors, active]);
+
+  const current = page?.cursor === cursor ? page : undefined;
+  const displayed = new Set(turn.items.filter(item => item.type === "agentMessage" && item.text).map(item => item.id));
+  const details = current?.data.filter(({ item }) => item.type !== "userMessage" &&
+    (item.type !== "reasoning" || (Array.isArray(item.summary) && item.summary.some(part => typeof part === "string" && part.trim()))) &&
+    (item.type !== "agentMessage" || (item.phase === "commentary" && !displayed.has(item.id))));
+  return <>
+    {error && <p role="alert">{error}</p>}
+    {details?.map(entry => <ChatWorkItem key={entry.item.id} entry={entry} thread={thread} turn={turn.id} account={account} />)}
+    {details && !details.length && <p className="muted">별도 작업 과정이 없습니다.</p>}
+    {!current && !error && <p role="status">작업 과정을 불러오는 중…</p>}
+    {cursors.length > 0 && <button className="text-button" onClick={() => { following.current = false; setCursors(list => list.slice(0, -1)); }}>이전 과정</button>}
+    {current?.nextCursor && <button className="text-button" onClick={() => { following.current = true; setCursors(list => [...list, current.nextCursor!]); }}>과정 더 보기</button>}
+  </>;
+}
+
 function TurnDetails({ thread, turn, account, external, current }: {
   thread: string; turn: ChatTurn; account: string; external?: boolean; current: boolean;
 }) {
-  const [pages, setPages] = useState<WorkPage[]>([]);
-  const [open, setOpen] = useState(false), [loading, setLoading] = useState(false), [error, setError] = useState("");
-  const pending = useRef<Promise<void> | null>(null);
-  const wasLive = useRef(false);
+  const [open, setOpen] = useState(false);
   const active = current || turn.status === "inProgress";
-  const lastPage = pages.at(-1);
-  const loaded = !!lastPage;
-  const nextCursor = lastPage?.nextCursor;
-  const refreshCursor = nextCursor ?? lastPage?.cursor;
-  const load = useCallback((cursor?: string, quiet = false) => {
-    if (pending.current) return pending.current;
-    if (!quiet) { setLoading(true); setError(""); }
-    const request = call<WorkPage>("web.items", { thread_id: thread, turn_id: turn.id, account, ...(cursor ? { cursor } : {}) })
-      .then(page => {
-        setPages(previous => {
-          const updated = { ...page, cursor };
-          return previous.some(row => row.cursor === cursor)
-            ? previous.map(row => row.cursor === cursor ? updated : row) : [...previous, updated];
-        });
-        setError("");
-      }).catch(reason => { if (!quiet) setError((reason as Error).message); })
-      .finally(() => { pending.current = null; if (!quiet) setLoading(false); });
-    pending.current = request;
-    return request;
-  }, [thread, turn.id, account]);
-
-  async function loadMore() {
-    if (!nextCursor || loading) return;
-    setLoading(true);
-    await pending.current;
-    await load(nextCursor);
-    setLoading(false);
-  }
-
-  useEffect(() => {
-    if (!open || !loaded) return;
-    let closed = false;
-    function refresh() {
-      if (!closed && !pending.current && document.visibilityState === "visible" && connectionAvailable()) void load(refreshCursor, true);
-    }
-    if (active) {
-      wasLive.current = true;
-      const timer = setInterval(refresh, 2500);
-      return () => { closed = true; clearInterval(timer); };
-    }
-    if (wasLive.current) {
-      wasLive.current = false;
-      void Promise.resolve(pending.current).then(refresh);
-    }
-    return () => { closed = true; };
-  }, [open, loaded, active, refreshCursor, load]);
-
-  const entries = [...new Map(pages.flatMap(page => page.data.map(entry => [entry.item.id, entry] as const))).values()];
-  const displayed = new Set(turn.items.filter(item => item.type === "agentMessage" && item.text).map(item => item.id));
-  const details = entries.filter(({item}) => item.type !== "userMessage" &&
-    (item.type !== "reasoning" || (Array.isArray(item.summary) && item.summary.some(part => typeof part === "string" && part.trim()))) &&
-    (item.type !== "agentMessage" || (item.phase === "commentary" && !displayed.has(item.id))));
   return <details className="turn-details" onToggle={event => {
-    if (event.target !== event.currentTarget) return;
-    const next = event.currentTarget.open;
-    setOpen(next);
-    if (next && !loaded) void load();
+    if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
   }}>
     <summary>작업 과정 <span>{active ? "진행 중" : turn.status === "interrupted" ? (external ? "원래 창에서 상태 확인" : "중단됨") : "보기"}</span></summary>
-    {error&&<p role="alert">{error}</p>}
-    {details.map(entry => <ChatWorkItem key={entry.item.id} entry={entry} thread={thread} turn={turn.id} account={account} />)}
-    {loaded&&!details.length&&!loading&&<p className="muted">별도 작업 과정이 없습니다.</p>}
-    {loading&&<p role="status">작업 과정을 불러오는 중…</p>}
-    {nextCursor && <button className="text-button" onClick={() => void loadMore()} disabled={loading}>과정 더 보기</button>}
+    {open && <WorkPageView key={account} thread={thread} turn={turn} account={account} active={active} />}
   </details>;
 }
 
@@ -144,10 +140,10 @@ function messageFiles(thread: string, cwd: string, files: ChatArtifact[], refs: 
       return file ? <FileLink thread={thread} file={file} label={children} preview /> :
         href ? <a href={href} {...props}>{children}</a> : <span>{children}</span>;
     },
-    img({ node: _node, src, alt, ...props }) {
+    img({ src, alt }) {
       const file = typeof src === "string" ? links.get(src) : undefined;
       if (file) return <FileLink thread={thread} file={file} alt={alt} preview />;
-      if (src) return <img src={src} alt={alt} loading="lazy" {...props} />;
+      if (typeof src === "string" && src) return <MediaPreview src={src} alt={alt ?? ""} />;
       return <span>{alt}</span>;
     },
   };
@@ -188,7 +184,7 @@ function linkifyFilePaths(root: Root, media: ReturnType<typeof messageFiles>) {
   visit(root);
 }
 
-const MessageMarkdown = memo(function MessageMarkdown({ body, media }: { body: string; media: ReturnType<typeof messageFiles> }) {
+const MarkdownBody = memo(function MarkdownBody({ body, media }: { body: string; media: ReturnType<typeof messageFiles> }) {
   const fileLinks = useMemo(() => () => (tree: Root) => linkifyFilePaths(tree, media), [media]);
   const text = body.replace(/visualize([^\r\n]*?)/g, (_marker, payload) => {
     try {
@@ -200,9 +196,83 @@ const MessageMarkdown = memo(function MessageMarkdown({ body, media }: { body: s
   return <Markdown remarkPlugins={[remarkGfm, fileLinks]} components={media.components} urlTransform={media.urlTransform}>{text}</Markdown>;
 });
 
-export function ChatMessages({thread,turns,account,external,liveTurnId,relayedInputs,hasOlder,cwd,files,refs}:{
+// Rich text (notably tables) can need hundreds of DOM nodes per kilobyte.
+const richThreshold = 2048;
+const textPageSize = 32 * 1024;
+function textPageEnd(text: string, start: number) {
+  let end = Math.min(text.length, start + textPageSize);
+  if (end === text.length) return end;
+  const paragraph = text.lastIndexOf("\n\n", end - 2);
+  const line = paragraph > start + textPageSize / 2 ? paragraph + 2 : text.lastIndexOf("\n", end - 1) + 1;
+  if (line > start + textPageSize / 2) return line;
+  if (text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) end--;
+  return end;
+}
+
+function RichMessage({ body, media }: { body: string; media: ReturnType<typeof messageFiles> }) {
+  const box = useRef<HTMLDivElement>(null);
+  const measured = useRef(0);
+  const [onScreen, setOnScreen] = useState(false);
+  const [starts, setStarts] = useState<number[]>([0]);
+  const start = starts.at(-1)! < body.length ? starts.at(-1)! : 0;
+  const end = textPageEnd(body, start);
+  const estimate = useMemo(() => {
+    const part = body.slice(start, end);
+    let lines = 1;
+    for (let i = 0; i < part.length; i++) if (part.charCodeAt(i) === 10) lines++;
+    return Math.max(42, 24 * Math.max(lines, Math.ceil(part.length / 80)));
+  }, [body, start, end]);
+  useLayoutEffect(() => {
+    const node = box.current!;
+    const root = node.closest(".message-scroll");
+    if (!root || typeof IntersectionObserver === "undefined") { setOnScreen(true); return; }
+    let nearby = true;
+    const update = () => {
+      const playing = Array.from(node.querySelectorAll("video")).some(video => !video.paused && !video.ended);
+      setOnScreen(nearby || playing || node.contains(document.activeElement));
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      nearby = entry.isIntersecting;
+      update();
+    }, { root, rootMargin: "700px 0px" });
+    observer.observe(node);
+    node.addEventListener("pause", update, true);
+    node.addEventListener("ended", update, true);
+    return () => {
+      observer.disconnect();
+      node.removeEventListener("pause", update, true);
+      node.removeEventListener("ended", update, true);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const node = box.current;
+    if (!onScreen || !node) return;
+    const measure = () => { measured.current = node.getBoundingClientRect().height; };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [onScreen, body, start]);
+  return <div className="rich-message" ref={box}
+    style={onScreen ? undefined : { height: measured.current || estimate }}>
+    {!onScreen && <span className="sr-only">{body.slice(start, end)}</span>}
+    {onScreen && <>
+      <MarkdownBody body={start === 0 && end === body.length ? body : body.slice(start, end)} media={media} />
+      {(start > 0 || end < body.length) && <nav className="history-pages" aria-label="긴 메시지 페이지">
+        {start > 0 && <button onClick={() => setStarts(offsets => offsets.slice(0, -1))}>메시지 앞부분</button>}
+        {end < body.length && <button onClick={() => setStarts(offsets => [...offsets, end])}>메시지 뒷부분</button>}
+      </nav>}
+    </>}
+  </div>;
+}
+
+const MessageMarkdown = memo(function MessageMarkdown(props: { body: string; media: ReturnType<typeof messageFiles> }) {
+  return props.body.length >= richThreshold ? <RichMessage {...props} /> : <MarkdownBody {...props} />;
+});
+
+export function ChatMessages({thread,turns,account,external,liveTurnId,relayedInputs,hasOlder,pastPage,cwd,files,refs}:{
   thread:string;turns:ChatTurn[];account:string;external?:boolean;liveTurnId?:string;
-  relayedInputs?:RelayedInput[] | null;hasOlder:boolean;cwd:string;files:ChatArtifact[];refs:Map<string, string>;
+  relayedInputs?:RelayedInput[] | null;hasOlder:boolean;pastPage?:boolean;cwd:string;files:ChatArtifact[];refs:Map<string, string>;
 }) {
   const media = useMemo(() => messageFiles(thread, cwd, files, refs), [thread, cwd, files, refs]);
   const relayedByTurn = new Map<string, RelayedInput[]>();
@@ -212,6 +282,7 @@ export function ChatMessages({thread,turns,account,external,liveTurnId,relayedIn
     const sent = Math.floor(input.sentAt / 1000);
     const accepted = Math.floor(input.acceptedAt / 1000);
     const observed = turns.find(turn => turn.id === input.observedTurnId);
+    if (!observed && pastPage && turns.at(-1)?.completedAt != null && sent > turns.at(-1)!.completedAt!) continue;
     if (!observed && hasOlder && turns[0]?.startedAt != null && sent < turns[0].startedAt) continue;
     // The GUI acknowledgement identifies the chat. If the turn changed
     // during delivery, use its native time range to place the message.
@@ -223,14 +294,23 @@ export function ChatMessages({thread,turns,account,external,liveTurnId,relayedIn
       const messages = relayedByTurn.get(turn.id) ?? [];
       messages.push(input);
       relayedByTurn.set(turn.id, messages);
-    } else {
+    } else if (!pastPage) {
       after.push(input);
     }
   }
-  return <div className="turns">{turns.map(turn => {
+  return <div className="turns">{turns.map(turn => <MessageTurn key={turn.id} turn={turn} thread={thread}
+    account={account} external={external} current={turn.id === liveTurnId} media={media} inputs={relayedByTurn.get(turn.id)} />)}
+    {after.map(input => <UserMessage key={input.id} text={input.text} />)}</div>;
+}
+
+const emptyInputs: RelayedInput[] = [];
+const MessageTurn = memo(function MessageTurn({ turn, thread, account, external, current, media, inputs = emptyInputs }: {
+  turn: ChatTurn; thread: string; account: string; external?: boolean; current: boolean;
+  media: ReturnType<typeof messageFiles>; inputs?: RelayedInput[];
+}) {
+    const [firstItem, setFirstItem] = useState<string>();
     const native = turn.items.filter(item => item.type === "userMessage" || item.type === "fileOutput" || item.type === "contextCompaction" ||
       item.type === "exitedReviewMode" || (item.type === "agentMessage" || item.type === "plan") && item.text);
-    const inputs = relayedByTurn.get(turn.id) ?? [];
     const inputAfter = { ...turn.inputAfter };
     const extra = inputs.map((input): ChatItem => {
       if (input.afterItemId && input.observedTurnId === turn.id) {
@@ -252,7 +332,7 @@ export function ChatMessages({thread,turns,account,external,liveTurnId,relayedIn
           if (file) attachments.set(index, <FileLink key={index} thread={thread} file={file} preview />);
           else if (part.type === "image" && part.url?.startsWith("https://")) {
             attachments.set(index, <a key={index} className="chat-file-link" href={part.url} target="_blank" rel="noreferrer">
-              <img src={part.url} alt="이미지 첨부" loading="lazy" referrerPolicy="no-referrer" />
+              <MediaPreview src={part.url} alt="이미지 첨부" />
             </a>);
           }
         }
@@ -285,11 +365,17 @@ export function ChatMessages({thread,turns,account,external,liveTurnId,relayedIn
         {item.streaming ? body : <MessageMarkdown body={body} media={media} />}
       </div>;
     };
-    return <article className="turn" key={turn.id} data-turn-id={turn.id}>
-      {messages.slice(0, detailsAt).map(render)}
-      <TurnDetails thread={thread} turn={turn} account={account} external={external} current={turn.id === liveTurnId} />
-      {messages.slice(detailsAt).map(render)}
+    const limit = 24;
+    const lastStart = Math.max(0, messages.length - limit);
+    const savedStart = firstItem ? messages.findIndex(item => item.id === firstItem) : -1;
+    const start = savedStart < 0 ? lastStart : Math.min(savedStart, lastStart);
+    const end = Math.min(start + limit, messages.length);
+    return <article className="turn" data-turn-id={turn.id}>
+      {start > 0 && <button className="text-button" onClick={() => setFirstItem(messages[Math.max(0, start - limit)].id)}>이 작업의 이전 메시지</button>}
+      {messages.slice(start, Math.min(detailsAt, end)).map(render)}
+      {detailsAt >= start && (detailsAt < end || end === messages.length) && <TurnDetails thread={thread} turn={turn} account={account} external={external} current={current} />}
+      {messages.slice(Math.max(detailsAt, start), end).map(render)}
+      {end < messages.length && <button className="text-button" onClick={() => setFirstItem(end >= lastStart ? undefined : messages[end].id)}>이 작업의 다음 메시지</button>}
       {turn.error&&<p role="alert" className="inline-error">{turn.error.message}</p>}
     </article>;
-  })}{after.map(input=><UserMessage key={input.id} text={input.text}/>)}</div>;
-}
+});

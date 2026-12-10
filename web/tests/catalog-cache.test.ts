@@ -63,3 +63,30 @@ test("requests during the cooldown share a trailing capture and cached reads can
   assert.equal(revision, 2);
   assert.equal((await cache.read({ limit: 1 })).threads[0].name, "renamed in the native catalog");
 });
+
+test("sidebar pages have bounded pins, bidirectional cursors and principal-scoped counts", async () => {
+  const all = Array.from({ length: 160 }, (_, n) => ({
+    at: 160 - Math.floor(n / 2), position: Math.floor((159 - n) / 2),
+    thread: { id: "00000000-0000-4000-8000-" + String(n).padStart(12, "0"),
+      name: "thread " + n, cwd: "/workspace", preview: "a".repeat(1000) + "needle",
+      updatedAt: 1, status: { type: "idle" }, pinned: true },
+  }));
+  const cache = new ChatCatalogCache(new CacheDatabase("/nonexistent-codexm-fixture"), async () => ({
+    revision: "pins", meta, rows: all,
+  }));
+  for (const section of ["pinned", "chats"]) {
+    const query = { section, search: "needle" };
+    const first = await cache.read(query);
+    assert.equal(first.threads.length, 50);
+    assert.equal(first.threads[0].preview!.length, 180);
+    assert.equal(first.pinnedCount, all.length);
+    assert.deepEqual(first.pinned, []);
+    const second = await cache.read({ ...query, cursor: first.nextCursor });
+    const back = await cache.read({ ...query, cursor: second.previousCursor });
+    assert.deepEqual(back, first);
+    assert.equal(new Set([...first.threads, ...second.threads].map(t => t.id)).size, 100);
+    const member = { id: "member", owns: (id: string) => id === all[8].thread.id };
+    assert.equal((await cache.read(query, member)).pinnedCount, 1);
+    await assert.rejects(cache.read({ ...query, cursor: first.nextCursor }, member));
+  }
+});

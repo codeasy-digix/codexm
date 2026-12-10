@@ -486,3 +486,10 @@ button:hover { background: var(--hover); }
 .composer-uploads li { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding: 2px 5px 2px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 7px; font-size: 12px; }
 .composer-uploads span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .composer-uploads button { flex: none; padding: 0 4px; border: 0; background: transparent; }
+
+.catalog-pages, .history-pages { display: flex; justify-content: center; gap: .5rem; }
+.history-pages { margin: .5rem 0; }
+.history-pages button { padding: .3rem .65rem; font-size: .8rem; }
+.rich-message { display: flow-root; }
+.media-preview { display: inline-block; max-width: 100%; vertical-align: middle; }
+.chat-file-video .media-preview { width: min(560px, 100%); }

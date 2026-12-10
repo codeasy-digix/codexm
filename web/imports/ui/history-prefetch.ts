@@ -18,11 +18,11 @@ export function useHistoryPrefetch(
   const state = useMemo(() => ({ checks: new Map<string, Check>(), running: false }), [principal]);
   useEffect(() => {
     const root = list.current;
-    if (!enabled || !root || !chats.length) return;
+    if (!enabled || !sidebarOpen || !root || !chats.length) return;
     const visible = new Set<string>();
-    const observing = sidebarOpen && typeof IntersectionObserver !== "undefined";
+    const observing = typeof IntersectionObserver !== "undefined";
     const eligible = chats.filter(chat => chat.id !== selected);
-    const nearby = eligible.slice(0, sidebarOpen ? 8 : 4);
+    const nearby = eligible.slice(0, 8);
     let stopped = false;
 
     async function next() {

@@ -236,7 +236,7 @@ test("reopening a browser tab restores locally saved older turns before its hist
   await page.getByRole("button", { name: "이전 메시지 불러오기", exact: true }).click();
   await expect(page.getByText("페이지 이력 17", { exact: true })).toBeVisible();
   await expect.poll(() => page.evaluate(thread => new Promise<number>(resolve => {
-    const db = indexedDB.open("codexm-recent-history", 1);
+    const db = indexedDB.open("codexm-recent-history");
     db.onerror = () => resolve(0);
     db.onsuccess = () => {
       if (!db.result.objectStoreNames.contains("transcripts")) { db.result.close(); resolve(0); return; }
@@ -805,6 +805,12 @@ test("work details show commands, diffs, and tool results while loading long out
   const dynamic = detail.locator(".tool-item").filter({ hasText: "check_result" });
   await dynamic.locator(":scope > summary").click();
   await expect(dynamic.getByLabel("도구 출력")).toHaveText("Dynamic result");
+  await detail.locator(":scope > summary").click();
+  await expect(detail.locator(".tool-item")).toHaveCount(0);
+  await detail.locator(":scope > summary").click();
+  await command.locator(":scope > summary").click();
+  await expect(command.getByLabel("실행 출력")).toBeVisible();
+  expect(await called("web.item")).toBe(2);
 });
 
 test("the composer keeps uploaded files across reload and submits them to the official runtime", async ({ page }) => {

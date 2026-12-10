@@ -1,6 +1,29 @@
 import type { ChatHistoryPage, ChatHistoryUpdate, HistoryBasis, RelayedInput } from "../contracts/web";
 
-export type Transcript = ChatHistoryPage & { relayedInputs?: RelayedInput[] | null };
+export type Transcript = ChatHistoryPage & { relayedInputs?: RelayedInput[] | null; olderCursors?: string[] };
+
+// Only keep a few native pages together. A single native page is always
+// readable, even when one unusually large answer exceeds the combining budget.
+export const historyWindowBytes = 2 * 1024 * 1024;
+const sizes = new WeakMap<object, number>();
+function objectBytes(value: unknown): number {
+  if (typeof value === "string") return value.length * 2 + 16;
+  if (!value || typeof value !== "object") return 8;
+  const saved = sizes.get(value);
+  if (saved !== undefined) return saved;
+  let bytes = 32;
+  for (const [key, child] of Object.entries(value)) bytes += 16 + key.length * 2 + objectBytes(child);
+  sizes.set(value, bytes);
+  return bytes;
+}
+
+export function transcriptBytes(page: Transcript) {
+  return objectBytes(page.turns) + objectBytes(page.relayedInputs);
+}
+
+export function fitsHistoryWindow(page: Transcript) {
+  return page.turns.length <= 32 && transcriptBytes(page) <= historyWindowBytes;
+}
 
 export function transcriptBasis(page?: Transcript): HistoryBasis {
   return { revision: page?.sync?.revision, turns: page?.sync?.order ?? [], relayDigest: page?.sync?.relayDigest };
@@ -31,11 +54,14 @@ export function updateTranscript(previous: Transcript | undefined, update: ChatH
   // Previous pages survive a moving latest window while the windows overlap.
   // A long offline gap requires the new cursor so no turns are skipped.
   const prefix = latest.length ? previous?.turns.findIndex(turn => turn.id === latest[0].id) ?? -1 : -1;
-  const turns = prefix > 0 && previous ? [...previous.turns.slice(0, prefix), ...latest] : latest;
+  const combined = prefix > 0 && previous ? [...previous.turns.slice(0, prefix), ...latest] : undefined;
+  const keepPrefix = !!combined && fitsHistoryWindow({ turns: combined, relayedInputs });
+  const turns = keepPrefix ? combined : latest;
   const prior = previous?.turns;
   return {
     turns: prior?.length === turns.length && turns.every((turn, i) => turn === prior[i]) ? prior : turns,
-    nextCursor: prefix > 0 ? previous?.nextCursor : update.nextCursor,
+    nextCursor: keepPrefix ? previous?.nextCursor : update.nextCursor,
+    olderCursors: keepPrefix ? previous?.olderCursors : undefined,
     sync,
     relayedInputs,
   };
@@ -43,23 +69,14 @@ export function updateTranscript(previous: Transcript | undefined, update: ChatH
 
 export class RecentHistory {
   private readonly pages = new Map<string, { page: Transcript; size: number }>();
-  private readonly sizes = new WeakMap<object, number>();
   private bytes = 0;
 
   constructor(private readonly maxPages = 12, private readonly maxBytes = 16 * 1024 * 1024) {}
 
   peek(thread: string) { return this.pages.get(thread)?.page; }
 
-  private size(value: object) {
-    const previous = this.sizes.get(value);
-    if (previous !== undefined) return previous;
-    const bytes = JSON.stringify(value).length * 2;
-    this.sizes.set(value, bytes);
-    return bytes;
-  }
-
   retain(thread: string, page: Transcript) {
-    const size = page.turns.reduce((total, turn) => total + this.size(turn), 0) + (page.relayedInputs ? this.size(page.relayedInputs) : 0);
+    const size = transcriptBytes(page);
     this.forget(thread);
     if (size > this.maxBytes) return size;
     this.pages.set(thread, { page, size });

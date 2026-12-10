@@ -7,15 +7,14 @@ type Row = { thread: ChatThread; at: number; position: number; nativeProject?: s
 type IndexPage = { revision: string; rows: Row[]; meta?: Metadata; nextCursor?: string };
 type Manifest = { _id: "current"; generation: string; meta: Metadata; pages: number; digest: string };
 type Chunk = { _id: string; generation: string; index: number; rows: Row[] };
-type Index = { meta: Metadata; rows: Row[]; pinned: ChatThread[]; nativeOwners: Map<string, boolean>; digest: string };
+type Index = { meta: Metadata; rows: Row[]; pinned: Row[]; nativeOwners: Map<string, boolean>; digest: string };
 type CatalogScope = { id: string; owns: (id: string) => boolean; metadata?: Metadata };
 const refreshCooldownMs = 12_000;
 
 function assemble(meta: Metadata, chunks: Row[][], digest: string): Index {
   const rows = chunks.flat();
   const pinned = rows.filter(({ thread }) => thread.pinned && !thread.archived)
-    .sort((a, b) => a.position - b.position || a.thread.id.localeCompare(b.thread.id))
-    .map(({ thread }) => thread);
+    .sort((a, b) => a.position - b.position || a.thread.id.localeCompare(b.thread.id));
   const nativeOwners = new Map<string, boolean>();
   for (const row of rows) {
     if (typeof row.nativeOwner === "boolean") nativeOwners.set(row.thread.id, row.nativeOwner);
@@ -34,13 +33,16 @@ export function catalogPage(index: Index, params: Record<string, unknown>, scope
   const cwd = queryString(params, "cwd", 4096);
   const search = queryString(params, "search", 500).toLowerCase().trim();
   const cursor = queryString(params, "cursor", 4096);
-  const archived = params.archived ?? false;
+  const section = params.section;
+  if (section !== undefined && section !== "chats" && section !== "archived" && section !== "pinned")
+    throw new Error("잘못된 채팅 목록 구분입니다.");
+  const archived = section ? section === "archived" : params.archived ?? false;
   const limit = params.limit === 0 ? 50 : params.limit ?? 50;
   if (typeof archived !== "boolean" || typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 100) {
     throw new Error("잘못된 채팅 목록 조회 조건입니다.");
   }
-  const query = createHash("sha256").update(JSON.stringify([scope?.id ?? "", project, cwd, search, archived])).digest("hex");
-  let after: { q: string; at: number; id: string } | undefined;
+  const query = createHash("sha256").update(JSON.stringify([scope?.id ?? "", project, cwd, search, archived, ...(section ? [section] : [])])).digest("hex");
+  let after: { q: string; at: number; id: string; before?: true } | undefined;
   if (cursor) {
     try {
       after = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
@@ -48,17 +50,38 @@ export function catalogPage(index: Index, params: Record<string, unknown>, scope
         typeof after.id !== "string" || chatIdFromPath("/chat/" + after.id) !== after.id) throw new Error();
     } catch { throw new Error("목록 위치가 바뀌었습니다. 목록을 다시 불러와 주세요."); }
   }
-  const matching = index.rows.filter(({ thread, nativeProject }) =>
-    (!scope || scope.owns(thread.id)) && Boolean(thread.archived) === archived &&
+  const pinned = scope ? index.pinned.filter(row => scope.owns(row.thread.id)) : index.pinned;
+  const matching = (section === "pinned" ? pinned : index.rows).filter(({ thread, nativeProject }) =>
+    (section === "pinned" || !scope || scope.owns(thread.id)) && Boolean(thread.archived) === archived &&
     (!project || project === thread.projectId || project === nativeProject) &&
-    (!cwd || cwd === thread.cwd) && (!search || `${thread.name ?? ""} ${thread.preview ?? ""}`.toLowerCase().includes(search)));
-  const offset = after ? matching.findIndex(row => row.at < after.at || (row.at === after.at && row.thread.id > after.id)) : 0;
-  const page = offset < 0 ? [] : matching.slice(offset, offset + limit);
-  const last = page.at(-1);
-  const nextCursor = last && offset + page.length < matching.length
-    ? Buffer.from(JSON.stringify({ q: query, at: last.at, id: last.thread.id })).toString("base64url") : null;
-  return { ...(scope?.metadata ?? index.meta), threads: page.map(({ thread }) => thread),
-    pinned: scope ? index.pinned.filter(thread => scope.owns(thread.id)) : index.pinned, total: matching.length, nextCursor };
+    (!cwd || cwd === thread.cwd) && (!search || `${thread.name ?? ""} ${thread.preview ?? ""} ${section === "pinned" ? thread.cwd : ""}`.toLowerCase().includes(search)));
+  const key = (row: Row) => section === "pinned" ? row.position : row.at;
+  let start = 0, end = matching.length;
+  if (after) {
+    const direction = section === "pinned" ? 1 : -1;
+    const anchor = after;
+    const boundary = matching.findIndex(row => {
+      const order = direction * (key(row) - anchor.at) || row.thread.id.localeCompare(anchor.id);
+      return anchor.before ? order >= 0 : order > 0;
+    });
+    const offset = boundary < 0 ? matching.length : boundary;
+    if (anchor.before) { end = offset; start = Math.max(0, end - limit); }
+    else start = offset;
+  }
+  const page = matching.slice(start, Math.min(start + limit, end));
+  function token(row: Row, before = false) {
+    return Buffer.from(JSON.stringify({ q: query, at: key(row), id: row.thread.id, ...(before && { before: true }) })).toString("base64url");
+  }
+  const nextCursor = page.length && start + page.length < matching.length ? token(page[page.length - 1]) : null;
+  const meta = scope?.metadata ?? index.meta;
+  if (section) {
+    // Search uses the full native preview on the server. Rows only need a short label.
+    return { ...meta, threads: page.map(({ thread }) => ({ ...thread, preview: thread.preview?.slice(0, 180) })),
+      pinned: [], pinnedCount: pinned.length, total: matching.length, nextCursor,
+      previousCursor: start > 0 && page.length ? token(page[0], true) : null };
+  }
+  return { ...meta, threads: page.map(row => row.thread), pinned: pinned.map(row => row.thread),
+    total: matching.length, nextCursor };
 }
 
 // The manifest becomes visible after every chunk has been journaled. Failed
