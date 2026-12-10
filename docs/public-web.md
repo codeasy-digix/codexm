@@ -3,9 +3,20 @@
 선택적인 채팅 웹 구성 안내다. 기본 제품은 [Rust TUI](terminal-ui.md)이고 웹/HTTPS
 서비스를 요구하지 않는다. 이 문서는 기존 웹을 명시적으로 운영할 때만 적용한다.
 
-웹은 Meteor 3.5.2와 React로 구성한다. HTTP 세션 쿠키와 일회용 DDP ticket으로
-인증한다. 서버 자체의 사용자 한 명을 설정하는 방식으로, Codex 계정 인증이나
-다른 장비의 설정을 변경하지 않는다. 회원가입·암호 복구 메일 기능은 제공하지 않는다.
+웹은 Meteor `accounts-password`로 로그인하고 브라우저를 다시 열면 로그인 세션을 복원한다. 웹 운영자가 계정을 발급한다. 공개 회원가입은 닫혀 있다. 파일과 터미널 요청은 같은 브라우저에 발급된 HttpOnly 쿠키로도 확인한다.
+
+웹 번들은 계정 저장을 위해 MongoDB가 필요하다. 기본 연결은 사용자 전용 `web/history-cache/mongodb.sock`의 `codexm_web_accounts` 데이터베이스다. 운영 환경에서 `MONGO_URL`로 별도 연결을 지정할 수 있다.
+
+### 기존 채팅 한 개를 담당자에게 배정
+
+관리자 로그인을 먼저 만든 다음, 기존 채팅 ID로 담당자 로그인을 발급한다. 명령은 비밀번호를 터미널에서 입력받는다.
+
+```sh
+codexm web user --username ADMIN
+codexm web user --member --username TEAM_MEMBER --thread THREAD_UUID
+```
+
+담당자가 로그인하면 지정한 기존 채팅이 열린다. 담당자는 그 채팅의 이력을 읽고 프로젝트 안에서 수정 작업을 요청할 수 있다. 목록, 검색, 직접 링크, 파일, 대기 입력에도 같은 권한을 적용한다. 배정된 계정에서는 새 채팅, 포크, 계정 관리, 호스트 터미널이 제한된다. 담당자가 보낸 작업은 별도 공식 Codex 실행 환경에서 처리하며 네트워크와 운영자 도구 접근은 제한한다. 데스크톱이나 일반 CLI가 채팅을 사용 중이면 담당자가 큐에 둔 입력은 해당 창이 채팅을 놓은 후 처리한다. 기존 채팅과 소유권은 그대로 유지된다.
 
 ## 구성
 
@@ -20,7 +31,7 @@ TCP 80/443만 해당 장비의 같은 포트로 전달한다. 내부 IP는 DHCP 
 
 1. `codexm web user --username YOUR_USERNAME`으로 비밀번호를 입력한다. 자동화 시에는
    `--password-stdin`을 사용하며 비밀번호를 명령행 인수·스크립트·Git에 넣지 않는다.
-2. `codexm web --public-origin https://YOUR_HOST --no-open`으로 Meteor를 실행한다.
+2. `codexm web --web-only --public-origin https://YOUR_HOST --no-open`으로 Meteor를 실행한다.
    `YOUR_HOST`는 공개 도메인 또는 공인 IP다. Meteor는 `127.0.0.1:4317`에만 바인딩한다.
    이 명령만으로 HTTPS 프록시까지 시작하지는 않는다.
 3. 기존 Caddy 2.11 이상으로 [설정 예시](../deploy/Caddyfile.example)를 적용한다.

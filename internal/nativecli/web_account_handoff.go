@@ -38,6 +38,9 @@ func (w *WebChat) interruptWebThread(ctx context.Context, operation string, p we
 		return nil, errWebOtherOwner
 	}
 	defer owner.release()
+	if !assignedProject(ctx).ownsWriter(p.Thread, owner) {
+		return nil, errWebMemberPermissions
+	}
 	if err := w.verifyInputOwner(ctx, owner, p.Thread, false); err != nil {
 		return nil, err
 	}
@@ -142,7 +145,7 @@ func (w *WebChat) sendWebOnly(ctx context.Context, target *webConnection, r Requ
 		}
 	}
 	automatic := p.Mode == "immediate" && p.Turn == ""
-	if automatic || p.Mode == "queue" {
+	if (automatic || p.Mode == "queue") && assignedProject(ctx) == nil {
 		draft := p.Thread
 		var err error
 		target, p.Thread, err = w.webDraftAccount(ctx, target, p.Thread, p.Principal)
@@ -297,6 +300,12 @@ func (w *WebChat) acquireWebChat(ctx context.Context, target *webConnection, id 
 	}
 	switch len(pids) {
 	case 1:
+		if target.memberRuntime && pids[0] != target.process.PID {
+			return nil, errWebMemberPermissions
+		}
+		if g := assignedProject(ctx); g != nil && (!target.memberRuntime || !target.memberVerified(id, g.binding())) {
+			return nil, errWebMemberPermissions
+		}
 		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 		if request.direct && pids[0] != target.process.PID && w.isGUIInputWriter(probe, pids[0]) {
 			cancel()

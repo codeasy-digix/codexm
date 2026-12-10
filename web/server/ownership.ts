@@ -19,6 +19,12 @@ export const webMemberMethods = new Set([
   "web.rename", "web.fork", "web.compact",
 ]);
 
+export const assignedChatMethods = new Set([
+  "web.catalog", "web.models", "web.thread", "web.history", "web.items", "web.item", "web.activity",
+  "web.send", "web.interrupt", "web.resume", "web.pending", "web.artifacts",
+  "web.queueUpdate", "web.queueCancel",
+]);
+
 export class WebChatOwnership {
   private legacy?: Set<string>;
   private starting?: Promise<void>;
@@ -92,11 +98,13 @@ export class WebChatOwnership {
     return owner === principal;
   }
 
-  owns(principal: string, value: unknown) {
+  owns(principal: string, value: unknown, assigned?: string) {
+    if (assigned) return value === assigned;
     return this.permission(principal, value) === true;
   }
 
-  async permits(principal: string, value: unknown) {
+  async permits(principal: string, value: unknown, assigned?: string) {
+    if (assigned) return value === assigned;
     await this.ready();
     const current = this.permission(principal, value);
     if (current !== undefined || !this.native) return current === true;

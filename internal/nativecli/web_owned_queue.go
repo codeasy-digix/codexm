@@ -24,6 +24,7 @@ type webQueuedInput struct {
 	ID          string           `json:"id"`
 	Text        string           `json:"text"`
 	Account     string           `json:"account"`
+	Principal   string           `json:"principal,omitempty"`
 	Identity    string           `json:"identity"`
 	State       string           `json:"state"`
 	Detail      string           `json:"detail,omitempty"`
@@ -223,6 +224,9 @@ func queueLoginKey(c *webConnection) string {
 }
 
 func (w *WebChat) queueAccount(target *webConnection) string {
+	if target.memberRuntime {
+		return "default"
+	}
 	if target.account == "default" && target.login.Key != "" {
 		if linked := accounts.LinkedNativeDefault(w.c); linked != "" &&
 			accounts.InspectIdentity(w.c, linked).Key == target.login.Key {
@@ -284,6 +288,9 @@ func (w *WebChat) enqueueWebInput(ctx context.Context, target *webConnection, r 
 	queued := webQueuedInput{ID: webQueueID + r.Operation, Text: p.Text, Account: w.queueAccount(target),
 		Identity: queueLoginKey(target), State: "pending", Skills: p.selectedSkills, Goal: p.Goal, Plan: p.Plan,
 		Model: p.Model, Effort: p.Effort, ServiceTier: p.ServiceTier, Uploads: p.uploads}
+	if grant := assignedProject(ctx); grant != nil {
+		queued.Principal = grant.principal
+	}
 	if gui != nil {
 		queued.GUIWriter = &gui.Writer
 	}
@@ -485,6 +492,14 @@ func (w *WebChat) advanceOwnedQueue(ctx context.Context, id string) error {
 	if err != nil {
 		return w.noteQueueWait(id, q, index, err)
 	}
+	if next.Principal != "" {
+		grant, err := readWebAssignment(w.c, next.Principal)
+		if err != nil || grant == nil || grant.Thread != id || next.GUIWriter != nil {
+			return w.noteQueueWait(id, q, index, errWebMemberPermissions)
+		}
+		ctx = context.WithValue(ctx, webAssignmentKey{}, grant)
+		member, account = grant.principal, "default"
+	}
 	target, err := w.chatConnection(ctx, account, member != "")
 	if err != nil {
 		return w.noteQueueWait(id, q, index, err)
@@ -583,6 +598,14 @@ func (w *WebChat) startQueuedInput(ctx context.Context, owner *webInputOwner, id
 		return nil
 	}
 	next := &q[index]
+	if next.Principal != "" {
+		grant, err := readWebAssignment(w.c, next.Principal)
+		if err != nil || grant == nil || !grant.ownsWriter(id, owner) {
+			return w.noteQueueWait(id, q, index, errWebMemberPermissions)
+		}
+	} else if assignedProject(ctx) != nil {
+		return nil
+	}
 	if next.GUIWriter != nil {
 		return nil // Only the verified GUI may consume this entry.
 	}
@@ -785,6 +808,9 @@ func (w *WebChat) changeOwnedQueue(ctx context.Context, target *webConnection, m
 		return nil, errWebQueueChanged
 	}
 	entry := q[index]
+	if grant := assignedProject(ctx); grant != nil && entry.Principal != grant.principal {
+		return nil, errWebMemberPermissions
+	}
 	if entry.ResumeFrom != "" && (method != "web.queueCancel" || entry.State == "pending" || entry.State == "running" && entry.Detail == "") {
 		return nil, errors.New("이전 작업의 이어가기 상태는 채팅에서 확인해 주세요.")
 	}
@@ -812,7 +838,7 @@ func (w *WebChat) changeOwnedQueue(ctx context.Context, target *webConnection, m
 		if err != nil {
 			return nil, err
 		}
-		if member != "" && (p.Goal || p.Plan) {
+		if (member != "" || entry.Principal != "") && (p.Goal || p.Plan) {
 			return nil, errWebMemberPermissions
 		}
 		if entry.GUIWriter != nil && (p.Goal || p.Plan) {

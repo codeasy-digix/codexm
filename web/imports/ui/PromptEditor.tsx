@@ -17,8 +17,9 @@ const commands: Entry[] = [
 
 const ownerCommands = new Set(["goal", "plan", "review"]);
 
-export function PromptEditor({ admin, thread, account, draft, disabled, placeholder, suggestion, onChange, onCommand, onKeyDown }: {
+export function PromptEditor({ admin, assigned, thread, account, draft, disabled, placeholder, suggestion, onChange, onCommand, onKeyDown }: {
   admin: boolean;
+  assigned?: boolean;
   thread: string;
   account: string;
   draft: PromptDraft;
@@ -55,7 +56,7 @@ export function PromptEditor({ admin, thread, account, draft, disabled, placehol
   const standalone = range && !(draft.text.slice(0, range.start) + draft.text.slice(range.end)).trim();
   const entries: Entry[] = !range ? [] : [
     ...(range.prefix === "/" ? commands.filter(item => item.name.includes(range.search) &&
-      (admin || !ownerCommands.has(item.name)) &&
+      (admin || !ownerCommands.has(item.name)) && (!assigned || item.name === "status") &&
       !(item.name === "goal" && draft.goal) && !(item.name === "plan" && draft.plan) &&
       (item.name !== "exit" || standalone)) : []),
     ...(showSkills ? available.filter(skill => skill.name.toLowerCase().includes(range.search) &&

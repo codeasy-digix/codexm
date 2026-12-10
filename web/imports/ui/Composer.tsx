@@ -13,6 +13,8 @@ import {
 
 type Props = {
   admin: boolean;
+  assigned?: boolean;
+  principal: string;
   chat: ChatThread;
   online: boolean;
   account: string;
@@ -36,11 +38,12 @@ type Props = {
 type SendMode = "immediate" | "relay" | "queue";
 type Handoff = { mode: "relay" | "immediate"; turn?: string };
 
-export function Composer({ admin, chat, online, account, accountAvailable, webOnly, history, liveTurn, observedTurn, models,
+export function Composer({ admin, assigned, principal, chat, online, account, accountAvailable, webOnly, history, liveTurn, observedTurn, models,
   modelsLoading, modelsFailed, selection, onCommand, onQueueChanged, onSent, pendingAccountChange, switchAccount, suggestion }: Props) {
   const queueModifier = queueModifierForPlatform(navigator.platform);
   const queueShortcut = queueModifier === "Meta" ? "⌘Enter" : "Ctrl+Enter";
-  const [draft, setDraft] = useState(() => readPromptDraft(chat.id));
+  const draftKey = admin ? chat.id : principal + "." + chat.id;
+  const [draft, setDraft] = useState(() => readPromptDraft(draftKey));
   const draftRef = useRef(draft);
   const mounted = useRef(true);
   useEffect(() => {
@@ -49,7 +52,7 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
   }, []);
   function save(next: PromptDraft) {
     draftRef.current = next;
-    writePromptDraft(chat.id, next);
+    writePromptDraft(draftKey, next);
     if (mounted.current) setDraft(next);
   }
   const [action, setAction] = useState<SendMode | "resume" | "stop" | "upload">();
@@ -140,7 +143,7 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
   }
 
   function settle(operation: string, accepted: boolean) {
-    settleStoredPrompt(chat.id, operation, accepted);
+    settleStoredPrompt(draftKey, operation, accepted);
     if (draftRef.current.pending !== operation) return;
     const next = accepted ? emptyPromptDraft : { ...draftRef.current, pending: undefined };
     draftRef.current = next;
@@ -355,7 +358,7 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
   }
 
   return <div className="composer-wrap">
-    <ChatQueue thread={chat.id} account={account} items={queue} pause={history?.queuePause} queueOnlyPaused={history?.queueOnlyPaused}
+    <ChatQueue thread={chat.id} allowQueueToggle={!assigned} draftKey={draftKey} account={account} items={queue} pause={history?.queuePause} queueOnlyPaused={history?.queueOnlyPaused}
       busy={busy || !online} sendDisabled={uncertain} canChangeAccount={admin && accountAvailable}
       onChanged={onQueueChanged} onRequeue={input => send("queue", input)} />
     {guiOwned && <p className="owner-note">{canRelayHere
@@ -389,7 +392,7 @@ export function Composer({ admin, chat, online, account, accountAvailable, webOn
         event.currentTarget.value = "";
         void addUploads(files);
       }} />
-      <PromptEditor admin={admin} thread={chat.id} account={account} draft={draft} disabled={busy}
+      <PromptEditor assigned={assigned} admin={admin} thread={chat.id} account={account} draft={draft} disabled={busy}
         onChange={next => { if (!inFlight.current) save(next); }} suggestion={active || relayID ? undefined : suggestion}
         onCommand={onCommand}
         placeholder={active ? "현재 작업에 개입하거나 다음 요청을 큐에 추가하세요" :

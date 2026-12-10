@@ -334,7 +334,7 @@ func (w *WebChat) artifacts(ctx context.Context, method string, p webParams) (an
 			return nil, nil
 		}
 		for index, file := range batch.files {
-			if file.ID == p.Artifact && artifactID.MatchString(file.Version) {
+			if file.ID == p.Artifact && artifactID.MatchString(file.Version) && assignedProject(ctx).permitsArtifact(file, entry.Cwd) {
 				if file.Deferred {
 					root := batch.root(file.Source, file.Path)
 					if root == "" || materializeArtifact(ctx, dir, root, batch.files, index) != nil {
@@ -345,6 +345,9 @@ func (w *WebChat) artifacts(ctx context.Context, method string, p webParams) (an
 			}
 		}
 		return nil, nil
+	}
+	if grant := assignedProject(ctx); grant != nil {
+		return slices.DeleteFunc(slices.Clone(batch.files), func(file storedArtifact) bool { return !grant.permitsArtifact(file, entry.Cwd) }), nil
 	}
 	return batch.files, nil
 }

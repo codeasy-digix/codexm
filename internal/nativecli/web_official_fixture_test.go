@@ -277,8 +277,13 @@ func writeFixtureStreamEvent(w http.ResponseWriter, event map[string]any) {
 
 func (f *guiControlFixture) thread() string {
 	f.t.Helper()
+	return f.threadAt(f.cmd.Dir)
+}
+
+func (f *guiControlFixture) threadAt(cwd string) string {
+	f.t.Helper()
 	var r struct{ Thread cr.Thread }
-	if err := f.client.Call(f.ctx, "thread/start", map[string]any{"cwd": f.cmd.Dir, "sandbox": "read-only", "approvalPolicy": "never"}, &r); err != nil {
+	if err := f.client.Call(f.ctx, "thread/start", map[string]any{"cwd": cwd, "sandbox": "read-only", "approvalPolicy": "never"}, &r); err != nil {
 		f.t.Fatal(err)
 	}
 	return r.Thread.ID

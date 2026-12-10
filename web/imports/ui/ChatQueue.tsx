@@ -33,8 +33,10 @@ function QueuePauseIcon({ paused }: { paused: boolean }) {
   </svg>;
 }
 
-export function ChatQueue({ thread, account, items, pause, queueOnlyPaused, busy, sendDisabled, canChangeAccount, onChanged, onRequeue }:{
+export function ChatQueue({ thread, allowQueueToggle, draftKey, account, items, pause, queueOnlyPaused, busy, sendDisabled, canChangeAccount, onChanged, onRequeue }:{
   thread: string;
+  allowQueueToggle: boolean;
+  draftKey: string;
   account: string;
   items: QueuedInput[];
   pause?: string;
@@ -45,7 +47,7 @@ export function ChatQueue({ thread, account, items, pause, queueOnlyPaused, busy
   onChanged: () => void;
   onRequeue: (draft: PromptDraft) => Promise<SubmissionOutcome>;
 }) {
-  const key = queueDraftKeyPrefix + thread;
+  const key = queueDraftKeyPrefix + draftKey;
   const editorID = useId();
   const [draft, setDraft] = useState<QueueDraft | undefined>(() => readRecalledDraft(key));
   const [pending, setPending] = useState(false);
@@ -57,7 +59,7 @@ export function ChatQueue({ thread, account, items, pause, queueOnlyPaused, busy
   const head = items.find(item => item.state !== "held" && item.state !== "paused");
   const next = !head?.continuation && (!head?.state || head.state === "pending") ? head : undefined;
   const waitingCount = items.filter(item => !item.continuation).length;
-  const canToggle = pause ? !!items.length || queueOnlyPaused : items.some(item => item.owned);
+  const canToggle = allowQueueToggle && (pause ? !!items.length || queueOnlyPaused : items.some(item => item.owned));
   const toggleLabel = pause ? "전체 대기열 재개" : "전체 대기열 일시정지";
   const queued = draft?.kind === "editing" ? items.find(item => item.id === draft.id) : undefined;
   const changed = draft?.kind === "editing" && (!queued || editableText(queued) !== draft.original);

@@ -94,3 +94,33 @@ func TestPublicOriginCannotExposeTheMeteorListener(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAssignedLoginCannotDowngradeToOrdinaryMember(t *testing.T) {
+	dir := t.TempDir()
+	const username = "assigned-example"
+	const thread = "aaaaaaaa-bbbb-4ccc-8ddd-000000000000"
+	if err := saveLogin(dir, "owner-example", "fixture-password"); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveScopedLogin(dir, username, "fixture-password", true, thread, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveWebLogin(dir, username, "new-fixture-password", true); err != nil {
+		t.Fatal(err)
+	}
+	ordinary := memberLoginPath(dir, username)
+	if _, err := os.Stat(ordinary); !os.IsNotExist(err) {
+		t.Fatal("an older server could authenticate the assigned login")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "assigned-members", filepath.Base(ordinary)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row loginRecord
+	if json.Unmarshal(data, &row) != nil || row.Thread != thread || row.Workspace != dir {
+		t.Fatal("a password change lost the assignment")
+	}
+	if err := saveLogin(dir, username, "fixture-password"); err == nil {
+		t.Fatal("assigned username was accepted for the administrator")
+	}
+}

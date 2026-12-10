@@ -6,7 +6,7 @@ import {
   renameSync,
   mkdirSync,
   unlinkSync,
-  statSync,
+  lstatSync,
 } from "node:fs";
 import { join } from "node:path";
 
@@ -19,7 +19,7 @@ const sessionLifetime = 90 * day;
 export const webAdmin = "owner";
 const memberID = /^[0-9a-f]{64}$/;
 const usernamePattern = /^[A-Za-z0-9_.@-]{1,64}$/;
-type Login = { username: string; algorithm: string; iterations: number; salt: string; hash: string };
+type Login = { username: string; algorithm: string; iterations: number; salt: string; hash: string; thread?: string; workspace?: string };
 type Session = { owner: string; expires: number; credential?: string; principal?: string };
 export class LoginError extends Error {
   constructor(message: string, readonly status = 401) { super(message); }
@@ -68,20 +68,34 @@ export class LocalAuth {
   }
   private loginRecord(principal = webAdmin): Login | null {
     if (principal !== webAdmin && (!this.allowMembers || !memberID.test(principal))) return null;
-    const filename = principal === webAdmin ? join(this.dir, "login.json") : join(this.dir, "members", principal + ".json");
+    let filename = principal === webAdmin ? join(this.dir, "login.json") : join(this.dir, "members", principal + ".json");
+    let assigned = false;
+    if (principal !== webAdmin) {
+      const scoped = join(this.dir, "assigned-members", principal + ".json");
+      try { lstatSync(scoped); filename = scoped; assigned = true; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
     let text: string;
     try {
-      const info = statSync(filename);
+      const info = lstatSync(filename);
       if (!info.isFile() || (info.mode & 0o077) !== 0 || info.size > 4096) throw new Error("invalid web login file permissions");
       text = readFileSync(filename, "utf8");
     } catch (e) { if ((e as NodeJS.ErrnoException).code === "ENOENT") return null; throw e; }
     const row = JSON.parse(text) as Login;
     if (typeof row.username !== "string" || !usernamePattern.test(row.username) || row.algorithm !== "pbkdf2-sha256" || row.iterations !== 600000 || !/^[a-f0-9]{64}$/.test(row.salt) || !/^[a-f0-9]{64}$/.test(row.hash) ||
         (principal !== webAdmin && digest(row.username.toLowerCase()) !== principal)) throw new Error("invalid web login configuration");
+    if (assigned || row.thread !== undefined || row.workspace !== undefined) {
+      if (!assigned || typeof row.thread !== "string" ||
+        !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(row.thread) ||
+        typeof row.workspace !== "string" || !row.workspace.startsWith("/"))
+        throw new Error("invalid assigned thread configuration");
+    }
     return row;
   }
   passwordEnabled() { return !!this.loginRecord(); }
-  private credential(principal = webAdmin) {
+  assignedThread(principal: string) { return this.loginRecord(principal)?.thread; }
+  username(principal: string) { return this.loginRecord(principal)?.username; }
+  credential(principal = webAdmin) {
     const row = this.loginRecord(principal);
     return row ? digest(JSON.stringify(row)) : principal === webAdmin && !this.secure ? "" : undefined;
   }
@@ -264,14 +278,14 @@ export class LocalAuth {
   disconnect(connection: string) {
     this.connections.delete(connection);
   }
-  logout(session: string) {
+  logout(session: string, keepConnection?: string) {
     const browser = this.sessions.get(session)?.owner;
     this.sessions.delete(session);
     this.save();
     for (const [id, c] of this.connections)
       if (c.session === session) {
         this.connections.delete(id);
-        c.close();
+        if (id !== keepConnection) c.close();
       }
     return browser;
   }

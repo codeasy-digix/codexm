@@ -19,6 +19,7 @@ type Props = {
   selected: boolean;
   pinnedTab: boolean;
   busy: boolean;
+  readOnlyActions?: boolean;
   known: boolean;
   activity?: ChatActivity;
   onOpen: () => void;
@@ -27,7 +28,7 @@ type Props = {
   onCommand: (command: "rename" | "fork") => void;
 };
 
-export function SidebarChat({ chat, selected, pinnedTab, busy, known, activity, onOpen, onPin, onArchive, onCommand }: Props) {
+export function SidebarChat({ chat, selected, pinnedTab, busy, readOnlyActions, known, activity, onOpen, onPin, onArchive, onCommand }: Props) {
   const name = chatTitle(chat);
   const canToggle = !chat.archived && (pinnedTab || !chat.pinned);
   const pinLabel = pinnedTab ? "고정 해제" : "고정하기";
@@ -43,7 +44,7 @@ export function SidebarChat({ chat, selected, pinnedTab, busy, known, activity, 
         {!chat.archived && <ChatActivityLabel activity={activity} known={known}/>}
       </span>
     </a>
-    <div className="sidebar-chat-actions">
+    {!readOnlyActions && <div className="sidebar-chat-actions">
       {canToggle && <button type="button" aria-label={pinLabel} title={pinLabel} aria-pressed={Boolean(chat.pinned)}
         disabled={busy} onClick={onPin}><Icon kind="pin" /></button>}
       {!canToggle && chat.pinned && !chat.archived &&
@@ -51,6 +52,6 @@ export function SidebarChat({ chat, selected, pinnedTab, busy, known, activity, 
       <button type="button" aria-label="이름 변경" title="이름 변경" onClick={() => onCommand("rename")}><Icon kind="rename" /></button>
       <button className="row-archive" type="button" aria-label={archiveLabel} title={archiveLabel} onClick={onArchive}><Icon kind={chat.archived ? "restore" : "archive"} /></button>
       <button className="row-fork" type="button" aria-label="채팅 복제 (Fork)" title="채팅 복제 (Fork)" onClick={() => onCommand("fork")}><Icon kind="fork" /></button>
-    </div>
+    </div>}
   </div>;
 }

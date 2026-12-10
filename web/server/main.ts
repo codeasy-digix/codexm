@@ -6,6 +6,7 @@ import { mkdirSync, watch, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { LocalAuth, LoginError, webAdmin } from "./auth";
+import { MeteorWebAccounts } from "./meteor-accounts";
 import { BridgeClient, type BridgeError } from "./bridge";
 import { ChatPush } from "./push";
 import { ChatHistoryCache } from "./history-cache";
@@ -14,7 +15,7 @@ import { ChatCatalogCache } from "./catalog-cache";
 import { deleteArtifacts, serveArtifact } from "./artifacts";
 import { serveUpload } from "./uploads";
 import { LocalTerminal } from "./local-terminal";
-import { WebChatOwnership, webMemberMethods, webThreadMethods } from "./ownership";
+import { WebChatOwnership, assignedChatMethods, webMemberMethods, webThreadMethods } from "./ownership";
 import { bridgeContract, chatTitle, type ChatThread } from "../imports/contracts/web";
 import { emptyChatSettings, parseChatSettingsPatch, type ChatSettings } from "../imports/contracts/chat-settings";
 import { readChatDefaults, saveChatDefaults } from "./chat-defaults";
@@ -27,6 +28,7 @@ if (process.env.BIND_IP !== "127.0.0.1")
   throw new Error("BIND_IP must be 127.0.0.1");
 mkdirSync(state, { recursive: true, mode: 0o700 });
 const auth = new LocalAuth(state, origin, Date.now, process.env.CODEXM_WEB_ONLY === "true");
+const webAccounts = new MeteorWebAccounts(auth);
 const bridge = new BridgeClient(
   process.env.CODEXM_BINARY || "",
   process.env.CODEXM_CONFIG || "",
@@ -71,7 +73,7 @@ let catalogAfterSend: ReturnType<typeof setTimeout> | undefined;
 let capabilities: any;
 const identity = (id?: string) => {
   try {
-    return auth.identity(id || "");
+    return webAccounts.identity(id || "");
   } catch {
     throw new Meteor.Error(
       "authentication_required",
@@ -84,7 +86,7 @@ const chatNotFound = () => new Meteor.Error("chat_not_found", "채팅을 찾을 
 async function canAccessThread(session: string, thread: string) {
   try {
     const principal = auth.principal(session);
-    return await ownership.permits(principal, thread) && auth.principal(session) === principal;
+    return await ownership.permits(principal, thread, auth.assignedThread(principal)) && auth.principal(session) === principal;
   } catch { return false; }
 }
 function bridgeError(error: unknown) {
@@ -134,6 +136,10 @@ async function body(req: import("node:http").IncomingMessage) {
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Frame-Options", "DENY");
     if (auth.secure) res.setHeader("Strict-Transport-Security", "max-age=86400");
+    if (req.url?.startsWith("/_accounts/")) {
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    }
     if (req.url === "/sw.js") res.setHeader("Cache-Control", "no-cache");
     if (req.url?.startsWith("/artifacts/")) {
       await serveArtifact(req, res, state!, auth, bridge, canAccessThread);
@@ -170,6 +176,11 @@ async function body(req: import("node:http").IncomingMessage) {
         // header, rather than trusting the Internet client's forwarded headers.
         const remote = auth.secure ? String(req.headers["x-codexm-client-ip"] || "proxy") : (req.socket.remoteAddress || "local");
         const cookie = req.url === "/auth/login" ? await auth.login(data.username, data.password, remote) : auth.exchange(data.token, remote);
+        if (req.url === "/auth/login") {
+          const session = auth.session(auth.cookie(cookie))!;
+          try { await webAccounts.enroll(auth.principal(session), data.password); }
+          catch { auth.logout(session); throw new LoginError("로그인 정보를 준비하지 못했습니다.", 503); }
+        }
         res.setHeader(
           "Set-Cookie",
           auth.cookie(cookie),
@@ -178,8 +189,10 @@ async function body(req: import("node:http").IncomingMessage) {
       } else if (req.url === "/auth/ticket" || req.url === "/auth/renew") {
         const { session, cookie } = auth.resume(req.headers.cookie);
         const principal = auth.principal(session);
+        if (req.url === "/auth/ticket") await webAccounts.enroll(principal);
         const result = req.url === "/auth/ticket" ? {
           ticket: auth.ticket(session), principal, admin: principal === webAdmin, historyScope: auth.historyScope(session),
+          assignedThread: auth.assignedThread(principal),
         } : {};
         if (cookie) res.setHeader("Set-Cookie", cookie);
         res.end(JSON.stringify(result));
@@ -269,6 +282,7 @@ Meteor.onConnection((connection) => {
   connections.set(connection.id, connection);
   connection.onClose(() => {
     connections.delete(connection.id);
+    webAccounts.disconnect(connection.id);
     auth.disconnect(connection.id);
   });
 });
@@ -279,8 +293,10 @@ Meteor.methods({
       auth.authenticate(this.connection.id, ticket, () =>
         this.connection?.close(),
       );
+      if (this.userId !== webAccounts.identity(this.connection.id).principal) throw new Error("login mismatch");
       return true;
     } catch {
+      auth.disconnect(this.connection.id);
       throw new Meteor.Error("authentication_required");
     }
   },
@@ -291,6 +307,7 @@ Meteor.methods({
   },
   "codexm.applyChatDefaults"(input: unknown) {
     const { principal } = identity(this.connection?.id);
+    if (auth.assignedThread(principal)) throw new Meteor.Error("forbidden");
     const patch = parseChatSettingsPatch(input);
     if (!patch) throw new Meteor.Error("invalid_input", "적용할 채팅 설정을 확인해 주세요.");
     if (principal !== webAdmin && patch.account !== undefined)
@@ -305,7 +322,7 @@ Meteor.methods({
     if (!params || typeof params !== "object" || Array.isArray(params))
       throw new Meteor.Error("invalid_input");
     this.unblock();
-    if (!await ownership.permits(principal, params.thread_id)) throw chatNotFound();
+    if (!await ownership.permits(principal, params.thread_id, auth.assignedThread(principal))) throw chatNotFound();
     owner(this.connection?.id);
     const page = await historyCache.peek(params, thread => bridge.call("web.historyVersion", { thread_id: thread }, browser));
     owner(this.connection?.id);
@@ -318,7 +335,7 @@ Meteor.methods({
       throw new Meteor.Error("invalid_input");
     this.unblock();
     await ownership.ready();
-    if (!ownership.owns(principal, params.thread_id)) throw chatNotFound();
+    if (!ownership.owns(principal, params.thread_id, auth.assignedThread(principal))) throw chatNotFound();
     const stillSignedIn = () => {
       const current = identity(connection);
       return current.browser === browser && current.principal === principal;
@@ -338,6 +355,7 @@ Meteor.methods({
   ) {
     const { browser, principal } = identity(this.connection?.id);
     const admin = principal === webAdmin;
+    const assigned = auth.assignedThread(principal);
     if (
       typeof method !== "string" ||
       !params ||
@@ -354,6 +372,7 @@ Meteor.methods({
       throw new Meteor.Error("unsupported");
     if (!admin && !webMemberMethods.has(method) && method !== "web.skills")
       throw new Meteor.Error("forbidden", "이 계정에서 사용할 수 없는 기능입니다.");
+    if (assigned && !assignedChatMethods.has(method)) throw new Meteor.Error("forbidden", "지정된 채팅에서만 작업할 수 있습니다.");
     if (spec.mutation && !/^[A-Za-z0-9_-]{16,128}$/.test(operation))
       throw new Meteor.Error("invalid_input", "요청 ID가 필요합니다.");
     if (!spec.mutation && method.startsWith("web.")) this.unblock();
@@ -361,7 +380,7 @@ Meteor.methods({
       await ownership.ready();
       owner(this.connection?.id);
       if (webThreadMethods.has(method) && !(method === "web.activity" && !params.thread_id) &&
-          !await ownership.permits(principal, params.thread_id)) throw chatNotFound();
+          !await ownership.permits(principal, params.thread_id, assigned)) throw chatNotFound();
       owner(this.connection?.id);
       // Only the authenticated session can supply a web principal. Member
       // chats use the shared default login in their restricted workspace.
@@ -375,9 +394,10 @@ Meteor.methods({
         if (method === "web.queueUpdate" && params.switch_account)
           throw new Meteor.Error("forbidden", "회원 채팅의 실행 계정은 변경할 수 없습니다.");
         params.account = "default";
+        if (assigned && method === "web.activity") params.thread_id = assigned;
       }
       if (method === "web.catalog") {
-        const result = await catalogCache.read(params, { id: principal, owns: id => ownership.owns(principal, id),
+        const result = await catalogCache.read(params, { id: principal, owns: id => ownership.owns(principal, id, assigned),
           metadata: admin ? undefined : { projects: [], accounts: [], defaultAccount: "default",
             guiQuitAvailable: false, defaultCwd: "" } });
         owner(this.connection?.id);
@@ -397,7 +417,7 @@ Meteor.methods({
       );
       if (!spec.mutation && method.startsWith("web.")) owner(this.connection?.id);
       if (method === "web.activity") {
-        result.threads = Object.fromEntries(Object.entries(result.threads ?? {}).filter(([id]) => ownership.owns(principal, id)));
+        result.threads = Object.fromEntries(Object.entries(result.threads ?? {}).filter(([id]) => ownership.owns(principal, id, assigned)));
       }
       if (method === "web.delete" && result?.deleted === true && typeof result.thread_id === "string") {
         await Promise.all([historyCache.deleted(result.thread_id), deleteArtifacts(state!, result.thread_id)]);

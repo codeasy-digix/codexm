@@ -126,12 +126,12 @@ try {
     if (!isAbsolute(loginFile || "") || ((await lstat(loginFile)).mode & 0o077) !== 0)
       throw new Error("a private member credential fixture is required");
     const logins = JSON.parse(await readFile(loginFile, "utf8"));
-    for (const role of ["primary", "member"]) {
+    for (const role of ["primary", "member", ...(logins.assigned ? ["assigned"] : [])]) {
       const login = logins[role];
       if (typeof login?.username !== "string" || typeof login?.password !== "string")
         throw new Error("invalid member credential fixture");
       await run(options.binary, ["--config", manifest.config, "web", "user", "--username", login.username,
-        "--password-stdin", ...(role === "member" ? ["--member"] : [])], env, source, login.password).done;
+        "--password-stdin", ...(role !== "primary" ? ["--member"] : []), ...(role === "assigned" ? ["--thread", manifest.catchup] : [])], env, source, login.password).done;
     }
   }
   const port = await freePort();

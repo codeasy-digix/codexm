@@ -25,6 +25,8 @@ type loginRecord struct {
 	Iterations int    `json:"iterations"`
 	Salt       string `json:"salt"`
 	Hash       string `json:"hash"`
+	Thread     string `json:"thread,omitempty"`
+	Workspace  string `json:"workspace,omitempty"`
 }
 
 var webUsername = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
@@ -39,6 +41,10 @@ func memberLoginPath(state, username string) string {
 }
 
 func saveWebLogin(state, username, password string, member bool) error {
+	return saveScopedLogin(state, username, password, member, "", "")
+}
+
+func saveScopedLogin(state, username, password string, member bool, thread, workspace string) error {
 	if !webUsername.MatchString(username) {
 		return errors.New("username must contain 1–64 letters, numbers, or _.@-")
 	}
@@ -68,8 +74,23 @@ func saveWebLogin(state, username, password string, member bool) error {
 			return errors.New("the primary web username is reserved")
 		}
 		path = memberPath
-	} else if _, err := os.Lstat(memberPath); !os.IsNotExist(err) {
-		return errors.New("this username is already reserved for a member")
+	}
+	// Older servers understand ordinary members only. A rollback must never
+	// give an assigned login the broader privileges of an ordinary member.
+	assignedPath := filepath.Join(state, "assigned-members", filepath.Base(memberPath))
+	_, assignedErr := os.Lstat(assignedPath)
+	if assignedErr != nil && !os.IsNotExist(assignedErr) {
+		return assignedErr
+	}
+	if !member || thread != "" || assignedErr == nil {
+		if _, err := os.Lstat(memberPath); !os.IsNotExist(err) {
+			return errors.New("username is already reserved for an ordinary member")
+		}
+	}
+	if member && (thread != "" || assignedErr == nil) {
+		path = assignedPath
+	} else if !member && assignedErr == nil {
+		return errors.New("username is already reserved for an assigned member")
 	}
 	salt := make([]byte, 32)
 	if _, err := rand.Read(salt); err != nil {
@@ -79,14 +100,30 @@ func saveWebLogin(state, username, password string, member bool) error {
 	if err != nil {
 		return err
 	}
-	b, err := json.Marshal(loginRecord{username, "pbkdf2-sha256", 600000, hex.EncodeToString(salt), hex.EncodeToString(hash)})
+	// A password reset must not turn an assigned account into an ordinary member.
+	if member && thread == "" {
+		var previous loginRecord
+		raw, readErr := os.ReadFile(path)
+		if readErr == nil {
+			if err := json.Unmarshal(raw, &previous); err != nil {
+				return err
+			}
+			if path == assignedPath && (previous.Thread == "" || previous.Workspace == "") {
+				return errors.New("invalid assigned login record")
+			}
+			thread, workspace = previous.Thread, previous.Workspace
+		} else if !os.IsNotExist(readErr) {
+			return readErr
+		}
+	}
+	b, err := json.Marshal(loginRecord{username, "pbkdf2-sha256", 600000, hex.EncodeToString(salt), hex.EncodeToString(hash), thread, workspace})
 	if err != nil {
 		return err
 	}
 	return config.AtomicWrite(path, b, 0600)
 }
 
-func configureLogin(state, username string, stdin, member bool, out io.Writer) error {
+func configureLogin(state, username string, stdin, member bool, thread, workspace string, out io.Writer) error {
 	var password []byte
 	var err error
 	if stdin {
@@ -112,7 +149,7 @@ func configureLogin(state, username string, stdin, member bool, out io.Writer) e
 	if err != nil {
 		return err
 	}
-	if err = saveWebLogin(state, username, string(password), member); err != nil {
+	if err = saveScopedLogin(state, username, string(password), member, thread, workspace); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, "Web login saved. Earlier browser sessions for this login are revoked.")

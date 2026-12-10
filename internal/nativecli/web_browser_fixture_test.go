@@ -138,7 +138,14 @@ func TestWebChatBrowserFixture(t *testing.T) {
 	if err := f.client.Call(f.ctx, "thread/name/set", map[string]any{"threadId": command, "name": "긴 명령 출력 검증"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	catchup := f.thread()
+	projectDir := f.cmd.Dir
+	if os.Getenv("CODEXM_WEB_TEST_MODE") == "members" {
+		projectDir = filepath.Join(projectDir, "assigned-project")
+		if err := os.MkdirAll(projectDir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	catchup := f.threadAt(projectDir)
 	f.start(catchup, "브라우저가 열리기 전 이력")
 	f.completed(catchup, 1)
 	if err := f.client.Call(f.ctx, "thread/name/set", map[string]any{"threadId": catchup, "name": "오프라인 갱신 테스트"}, nil); err != nil {

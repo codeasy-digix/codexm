@@ -1,4 +1,5 @@
 import { Meteor } from "meteor/meteor";
+import { Accounts } from "meteor/accounts-base";
 import { Tracker } from "meteor/tracker";
 import { useSyncExternalStore } from "react";
 import type { Data } from "../imports/contracts/types";
@@ -6,7 +7,8 @@ import { forgetBrowserHistory } from "../imports/ui/browser-history";
 import { currentSubscription, restoreCurrentPushSubscription } from "./push";
 export const queueDraftKeyPrefix = "codexm.queueDraft.";
 type AccessStatus = "checking" | "authenticated" | "anonymous" | "unavailable";
-type WebIdentity = { principal: string; admin: boolean; historyScope: string };
+Accounts.config({ forbidClientAccountCreation: true, useHttpOnlyCookies: true } as any);
+type WebIdentity = { principal: string; admin: boolean; historyScope: string; assignedThread?: string };
 let state: Data = {};
 let access: WebIdentity & { status: AccessStatus; message: string; password: boolean; online: boolean } =
   { status: "checking", message: "", password: true, online: false, principal: "", admin: false, historyScope: "" };
@@ -67,6 +69,7 @@ function setAccess(status: AccessStatus, message = "", password = access.passwor
   access = { status, message, password, online,
     principal: status === "authenticated" ? session.principal : "", admin: status === "authenticated" && session.admin,
     historyScope: status === "authenticated" ? session.historyScope : "" };
+  if (status === "authenticated" && session.assignedThread) access.assignedThread = session.assignedThread;
   for (const listener of authListeners) listener();
 }
 export function connectionAvailable() {
@@ -94,7 +97,7 @@ export function mutationUnconfirmed(message: string) {
 let subscription: Meteor.SubscriptionHandle | undefined;
 let authEpoch = 0;
 let checking: Promise<void> | undefined;
-type TicketReply = { ticket?: string; principal?: string; admin?: boolean; historyScope?: string; password?: boolean; error?: string };
+type TicketReply = { ticket?: string; principal?: string; admin?: boolean; historyScope?: string; assignedThread?: string; password?: boolean; error?: string };
 let ticketCheck: { startedAt: number; result: Promise<TicketReply | null> } | undefined;
 let authRetry: ReturnType<typeof setTimeout> | undefined;
 let retryDelay = 1000;
@@ -213,7 +216,14 @@ export function authenticate(message?: string): Promise<void> {
       const data = await ticket;
       if (!data || epoch !== authEpoch || !Meteor.status().connected) return;
       if (typeof data.ticket !== "string" || typeof data.principal !== "string") throw new Error("웹 접속 인증을 확인하지 못했습니다.");
-      await method("codexm.authenticate", [data.ticket]);
+      if (Meteor.userId() === data.principal) {
+        await method("codexm.authenticate", [data.ticket]);
+      } else {
+        await new Promise<void>((resolve, reject) => Accounts.callLoginMethod({
+          methodArguments: [{ codexmTicket: data.ticket }],
+          userCallback: error => error ? reject(error) : resolve(),
+        }));
+      }
       if (epoch !== authEpoch || !Meteor.status().connected) return;
       subscription?.stop();
       if (access.principal !== data.principal) clearView();
@@ -226,7 +236,8 @@ export function authenticate(message?: string): Promise<void> {
       renewAt = Date.now() + renewalInterval;
       const historyScope = typeof data.historyScope === "string" && /^[a-f0-9]{64}$/.test(data.historyScope) ? data.historyScope : "";
       if (access.historyScope !== historyScope) void forgetBrowserHistory(access.historyScope);
-      setAccess("authenticated", "", access.password, true, { principal: data.principal, admin: data.admin === true, historyScope });
+      setAccess("authenticated", "", access.password, true, { principal: data.principal, admin: data.admin === true,
+        historyScope, assignedThread: data.assignedThread });
       if (data.admin === true) void restoreCurrentPushSubscription().catch(() => {});
     } catch (error) {
       retryAuthentication(epoch, (error as Error).message);
@@ -252,6 +263,8 @@ export async function exchange(token: string) {
 
 export async function login(username: string, password: string) {
   await openSession("login", { username, password });
+  await new Promise<void>((resolve, reject) => Meteor.loginWithPassword({ username }, password,
+    error => error ? reject(error) : resolve()));
   await authenticate();
 }
 
@@ -261,6 +274,7 @@ export async function logout() {
   const subscription = await currentSubscription().catch(() => null);
   const response = await authPost("logout", subscription ? { endpoint: subscription.endpoint } : {});
   if (!response.ok) throw new Error("로그아웃하지 못했습니다.");
+  await new Promise<void>((resolve, reject) => Meteor.logout(error => error ? reject(error) : resolve()));
   void subscription?.unsubscribe().catch(() => {});
   try {
     for (let i = sessionStorage.length - 1; i >= 0; i--) {

@@ -274,7 +274,7 @@ func (w *WebChat) send(ctx context.Context, c *webConnection, r Request, p webPa
 	if err != nil {
 		return nil, err
 	}
-	if member != "" && (p.Goal || p.Plan || len(p.SkillIDs) > 0 || p.GUIHandoff || p.SwitchAccount || p.Mode == "relay") {
+	if (member != "" || assignedProject(ctx) != nil) && (p.Goal || p.Plan || len(p.SkillIDs) > 0 || p.GUIHandoff || p.SwitchAccount || p.Mode == "relay") {
 		return nil, errWebMemberPermissions
 	}
 	if p.Mode == "relay" {
@@ -418,6 +418,9 @@ func (w *WebChat) sendToWriter(ctx context.Context, c *webConnection, r Request,
 }
 
 func (w *WebChat) deliverWebInput(ctx context.Context, owner *webInputOwner, c *webConnection, r Request, p webParams) (any, error) {
+	if !assignedProject(ctx).ownsWriter(p.Thread, owner) {
+		return nil, errWebMemberPermissions
+	}
 	if err := w.verifyMemberWriter(p.Thread, owner); err != nil {
 		return nil, err
 	}

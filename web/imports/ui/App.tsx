@@ -40,6 +40,7 @@ export function App() {
   const access=useAccess(),data=useStateData();
   const [theme, setTheme] = useTheme();
   const [pinPending, setPinPending] = useState<string[]>([]);
+  const assigned = access.assignedThread;
   const ready = access.status === "authenticated";
   const [section,setSection]=useState<Section>("chats"),[project,setProject]=useState("");
   const [path, setPath] = useState(() => location.pathname);
@@ -125,8 +126,8 @@ export function App() {
   useMobileSidebarSwipe(workspace, ready && !desktop && !dialog && !menu, sidebar, setSidebar);
   const first=new Date().getHours()<12?"무엇부터 시작할까요?":"어떤 작업을 이어갈까요?";
   const executionAccount = history?.executionAccount;
-  const pendingAccountChange = !!executionAccount && executionAccount !== (account === "default" ? defaultAccount || account : account);
-  const switchAccount = !!selected && !!settings.account && (executionAccount
+  const pendingAccountChange = access.admin && !!executionAccount && executionAccount !== (account === "default" ? defaultAccount || account : account);
+  const switchAccount = access.admin && !!selected && !!settings.account && (executionAccount
     ? pendingAccountChange : account !== chatAccount || !!history?.thread.externalOwner);
   const chat=selected&&history?{
     ...history.thread,
@@ -147,11 +148,11 @@ export function App() {
   // App mounts for each authenticated principal. Only its entry route can restore a chat.
   useLayoutEffect(() => {
     if (!access.principal || location.pathname !== "/" || isNotificationEntry()) return;
-    const id = readLastChat(access.principal);
+    const id = assigned || readLastChat(access.principal);
     if (!id) return;
     navigate(id, true);
     restoringChat.current = id;
-  }, [access.principal]);
+  }, [access.principal, assigned]);
   useLayoutEffect(() => {
     const id = selected?.id;
     if (!id || !access.principal) return;
@@ -313,6 +314,7 @@ export function App() {
   }
   function filter(next:Section,id="") {setSection(next);setProject(id);}
   function openDialog(next:Dialog) {
+    if (assigned && !(next.kind === "settings" || next.kind === "files" || next.kind === "command" && next.command === "status")) return;
     setError("");setMenu(false);setFormName("");
     const target=next.kind==="new"?selectedProject:undefined;
     if (next.kind === "new") setFormAccount(selected && defaults.account?.value ? defaults.account.value : account);
@@ -376,7 +378,7 @@ export function App() {
         <span>이 머신</span>
         <button className="mobile-close" aria-label="메뉴 닫기" onClick={()=>setSidebar(false)}>×</button>
       </div>
-      <button className="new-chat" aria-label="새 채팅" disabled={!newChatReady} onClick={()=>openDialog({kind:"new"})}><span aria-hidden="true">＋</span>새 채팅</button>
+      {!assigned && <><button className="new-chat" aria-label="새 채팅" disabled={!newChatReady} onClick={()=>openDialog({kind:"new"})}><span aria-hidden="true">＋</span>새 채팅</button>
       <div className="sidebar-search">
         <input ref={searchInput} aria-label="채팅 검색" placeholder="채팅 검색" value={query} onChange={e=>setQuery(e.target.value)}/>
         {query && <button className="search-clear" type="button" aria-label="검색어 지우기" title="검색어 지우기"
@@ -386,7 +388,7 @@ export function App() {
         <button aria-pressed={section==="chats"} onClick={()=>filter("chats")}><span aria-hidden="true">◷</span>전체 채팅</button>
         <button aria-label="고정" aria-pressed={section==="pinned"} onClick={()=>filter("pinned")}><span aria-hidden="true">◇</span>고정 <small>{catalog?.pinned.length||0}</small></button>
         <button aria-pressed={section==="archived"} onClick={()=>filter("archived")}><span aria-hidden="true">▤</span>보관함</button>
-      </nav>
+      </nav></>}
       {access.admin && section === "chats" && <div className="project-filter">
         <select aria-label="프로젝트 필터" value={project} disabled={!catalog} onChange={e => setProject(e.target.value)}>
           <option value="">전체 프로젝트</option>
@@ -400,7 +402,7 @@ export function App() {
       <div className="list-heading"><span>{section==="pinned"?"고정한 채팅":section==="archived"?"보관된 채팅":project?`${selectedProject?.name || "프로젝트"} 채팅`:"전체 채팅"}</span>{catalogState.loading&&<small>갱신 중</small>}</div>
       <div className="chat-list" aria-label="채팅 목록" ref={chatList}>{displayChats.map(chat =>
         <SidebarChat key={chat.id} chat={chat} selected={chat.id === threadId} pinnedTab={section === "pinned"}
-          busy={pinPending.includes(chat.id)} known={activity.writersKnown}
+          readOnlyActions={!!assigned} busy={pinPending.includes(chat.id)} known={activity.writersKnown}
           activity={chat.id === selected?.id ? openActivity : activity.threads?.[chat.id]}
           onOpen={() => chat.id === selected?.id ? setSidebar(false) : choose(chat)}
           onPin={() => void pin(chat)}
@@ -448,7 +450,7 @@ export function App() {
           disabled={!canOpenTerminal} onClick={toggleTerminal}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" aria-hidden="true">
             <rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3m5 0h5"/>
           </svg></button>}
-        {chat&&<div className="chat-menu"><button aria-label="채팅 메뉴" aria-expanded={menu} onClick={()=>setMenu(!menu)}>···</button>{menu&&<div className="popover" role="menu"><button role="menuitem" onClick={()=>openDialog({kind:"files",chat})}>채팅 파일</button>{access.admin && <button role="menuitem" onClick={()=>openDialog({kind:"move",chat:{...chat}})}>프로젝트로 이동</button>}<button role="menuitem" className="danger" onClick={()=>openDialog({kind:"delete",chat:{...chat}})}>영구 삭제</button></div>}</div>}
+        {chat&&<div className="chat-menu"><button aria-label="채팅 메뉴" aria-expanded={menu} onClick={()=>setMenu(!menu)}>···</button>{menu&&<div className="popover" role="menu"><button role="menuitem" onClick={()=>openDialog({kind:"files",chat})}>채팅 파일</button>{access.admin && <button role="menuitem" onClick={()=>openDialog({kind:"move",chat:{...chat}})}>프로젝트로 이동</button>}{!assigned && <button role="menuitem" className="danger" onClick={()=>openDialog({kind:"delete",chat:{...chat}})}>영구 삭제</button>}</div>}</div>}
       </header>
       {!access.online && <div className="banner connection-banner" role="status">
         {access.message || "서버 연결을 복구하는 중…"}
@@ -476,7 +478,7 @@ export function App() {
                 <a href="/" onClick={event => {event.preventDefault();navigate("",true);}}>전체 채팅</a>
               </div>
               : <p className="loading-message" role="status">채팅을 불러오는 중…</p>}
-          </div>:<div className="welcome"><span className="welcome-mark">C</span><p className="eyebrow">CODEXM · LOCAL WORKSPACE</p><h2>{first}</h2><p>최근 채팅을 이어가거나,<br/>프로젝트에서 새 작업을 시작하세요.</p><button className="primary" disabled={!newChatReady} onClick={()=>openDialog({kind:"new"})}>＋ 새 채팅 시작</button></div>}
+          </div>:assigned ? <p role="status">지정된 채팅을 여는 중…</p> : <div className="welcome"><span className="welcome-mark">C</span><p className="eyebrow">CODEXM · LOCAL WORKSPACE</p><h2>{first}</h2><p>최근 채팅을 이어가거나,<br/>프로젝트에서 새 작업을 시작하세요.</p><button className="primary" disabled={!newChatReady} onClick={()=>openDialog({kind:"new"})}>＋ 새 채팅 시작</button></div>}
         </div>
         {selected && showLatest && <button type="button" className="chat-to-latest" aria-label="맨 아래로" title="맨 아래로"
           aria-controls="chat-transcript" onClick={() => {
@@ -494,9 +496,9 @@ export function App() {
       </div>}
       {selected && openActivity?.source === "external" && openActivity.state === "waiting" && !pending.length &&
         <p className="external-request-note" role="status">이 채팅을 열어 둔 Codex 앱이나 CLI에서 응답해 주세요.</p>}
-      {chat&&!isArchived&&<Composer
+      {chat&&!isArchived&&<Composer principal={access.principal || ""}
         key={chat.id}
-        admin={access.admin}
+        assigned={!!assigned} admin={access.admin}
         chat={chat}
         online={access.online && settingsLoaded}
         account={account}
@@ -524,7 +526,7 @@ export function App() {
           void catalogState.refresh();
         }}
       />}
-      {selected&&isArchived&&<div className="archived-note">보관된 채팅입니다.<button onClick={()=>openDialog({kind:"archive",chat:{...chat!,archived:true}})}>보관 해제</button></div>}
+      {selected&&isArchived&&!assigned&&<div className="archived-note">보관된 채팅입니다.<button onClick={()=>openDialog({kind:"archive",chat:{...chat!,archived:true}})}>보관 해제</button></div>}
       {Array.from(terminals.values(), ({ location, visible }) => {
         const show = visible && location.thread === threadId;
         return <Suspense key={location.thread} fallback={show ? <p className="terminal-loading" role="status">터미널을 여는 중…</p> : null}>
@@ -554,7 +556,7 @@ export function App() {
       setNotice("Codex GUI를 종료했습니다. 채팅과 계정을 선택해 작업을 이어갈 수 있습니다.");
       void chatState.refresh();
       void catalogState.refresh();
-    }} /> : dialog?.kind === "settings" ? <WorkspaceSettings admin={access.admin} theme={theme} onTheme={setTheme}
+    }} /> : dialog?.kind === "settings" ? <WorkspaceSettings assigned={!!assigned} admin={access.admin} theme={theme} onTheme={setTheme}
       thread={selected?.id} accounts={accounts} onClose={() => setDialog(null)}
       chatDefaults={{ values: defaults, available: access.online && settingsLoaded, error: data.chatDefaultsError, defaultLabel }}
       shortcuts={{

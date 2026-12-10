@@ -219,3 +219,37 @@ test("a terminal directory creates an empty chat in the open owner's web catalog
     await Promise.all([owner.close(), member.close()]);
   }
 });
+
+test("an assigned login opens one existing native chat and can work only there", async ({ browser }) => {
+  const data = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const { assigned } = JSON.parse(readFileSync(credentials!, "utf8"));
+  test.skip(!assigned);
+  const page = await browser.newPage();
+  try {
+    await page.goto(url!);
+    await page.getByLabel("아이디", { exact: true }).fill(assigned.username);
+    await page.getByLabel("비밀번호", { exact: true }).fill(assigned.password);
+    await page.getByRole("button", { name: "로그인", exact: true }).click();
+    await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", data.catchup);
+    const userId = await page.evaluate(() => (window as any).Meteor.userId());
+    expect(userId).toMatch(/^[a-f0-9]{64}$/);
+    expect((await call(page, "web.catalog")).result?.threads.map((t: { id: string }) => t.id)).toEqual([data.catchup]);
+    expect((await call(page, "web.catalog", { archived: true })).result?.threads).toEqual([]);
+    expect(await page.getByRole("button", { name: "새 채팅", exact: true }).count()).toBe(0);
+    for (const method of ["web.create", "web.fork", "web.archive", "web.rename", "web.usage"])
+      expect((await call(page, method, { thread_id: data.catchup })).code, method).toBe("forbidden");
+    for (const method of ["web.history", "web.thread", "web.items", "codexm.cachedHistory", "codexm.prefetchHistory"])
+      expect((await call(page, method, { thread_id: data.archived })).code).toBe("chat_not_found");
+    const signup = await page.evaluate(() => new Promise<boolean>(done => (window as any).Meteor.call("createUser",
+      { username: "closed-fixture", password: "fixture-only-password" }, (err: any) => done(!!err))));
+    expect(signup).toBe(true);
+    expect((await page.request.post(url + "/auth/terminal-ticket", { headers: { Origin: url! }, data: { thread: data.catchup } })).status()).toBe(403);
+    const task = "ASSIGNED_WORKSPACE_FIXTURE";
+    await page.getByRole("textbox", { name: "메시지", exact: true }).fill(task);
+    await page.getByRole("button", { name: "즉시 실행", exact: true }).click();
+    await expect(page.locator(".user-message").getByText(task, { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", data.catchup);
+    await expect(page.locator(".user-message").getByText(task, { exact: true })).toBeVisible();
+  } finally { await page.close(); }
+});

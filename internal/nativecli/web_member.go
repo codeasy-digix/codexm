@@ -113,7 +113,13 @@ func (w *WebChat) memberThreadArgs(ctx context.Context, c *webConnection, member
 		return errWebMemberPermissions
 	}
 	cwd := filepath.Join(w.c.StateDir(), "web", "member-work", member)
-	if err := os.MkdirAll(cwd, 0700); err != nil {
+	grant := assignedProject(ctx)
+	if grant != nil {
+		if member != grant.principal || args["threadId"] != grant.Thread {
+			return errWebMemberPermissions
+		}
+		cwd = grant.Workspace
+	} else if err := os.MkdirAll(cwd, 0700); err != nil {
 		return err
 	}
 	// Thread-level overrides keep the web member on the official runtime and
@@ -141,22 +147,27 @@ func (w *WebChat) memberThreadArgs(ctx context.Context, c *webConnection, member
 	for _, layer := range settings.Layers {
 		disable(layer.Config.MCP)
 	}
+	fs := map[string]string{":minimal": "read", cwd: "read"}
+	if grant != nil {
+		fs = grant.filesystem(webUploadDirectory(w.c, grant.Thread))
+	}
 	args["cwd"], args["permissions"], args["approvalPolicy"] = cwd, webMemberProfile, "never"
 	args["config"] = map[string]any{
 		"project_doc_max_bytes":       0,
 		"include_environment_context": false,
 		"web_search":                  "disabled",
+		"shell_environment_policy":    map[string]any{"inherit": "none", "set": map[string]string{"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"}},
 		"skills":                      map[string]bool{"include_instructions": false},
 		"mcp_servers":                 disabled,
 		"features": map[string]bool{
 			"apps": false, "plugins": false, "computer_use": false, "hooks": false, "goals": false,
-			"shell_tool": false, "unified_exec": false, "view_image": false,
+			"shell_tool": grant != nil, "unified_exec": grant != nil, "view_image": false,
 			"multi_agent": false, "multi_agent_v2": false, "memories": false,
 			"code_mode": false, "code_mode_host": false, "request_permissions_tool": false,
 		},
 		"permissions": map[string]any{
 			webMemberProfile: map[string]any{
-				"filesystem": map[string]string{":minimal": "read", cwd: "read"},
+				"filesystem": fs,
 				"network":    map[string]bool{"enabled": false},
 			},
 		},

@@ -318,6 +318,16 @@ func (w *WebChat) Dispatch(ctx context.Context, r Request) (any, error) {
 	if len(p.Cursor) > 4096 || len(p.Text) > 128*1024 || len(p.Name) > 200 || len(p.Search) > 500 || len(p.Turn) > 256 || len(p.Item) > 256 || len(p.Project) > 256 || len(p.Cwd) > 4096 || len(p.Request) > 256 || len(p.Response) > 128*1024 || len(p.Model) > 200 || len(p.Effort) > 64 || len(p.HistoryRevision) > 64 {
 		return nil, errors.New("web chat input is too large")
 	}
+	grant, err := readWebAssignment(w.c, p.Principal)
+	if err != nil {
+		return nil, err
+	}
+	if grant != nil {
+		if !w.webOnly || !grant.permits(r.Method, p) {
+			return nil, errWebMemberPermissions
+		}
+		ctx = context.WithValue(ctx, webAssignmentKey{}, grant)
+	}
 	call := func() (any, error) { return w.dispatch(ctx, r, p) }
 	if !method.Mutation {
 		return call()
@@ -427,6 +437,13 @@ func (w *WebChat) prepare(ctx context.Context, c *webConnection, id string) erro
 	if err != nil {
 		return err
 	}
+	binding := member
+	if grant := assignedProject(ctx); grant != nil {
+		if !c.memberRuntime || grant.Thread != id || (member != "" && member != grant.principal) {
+			return errWebMemberPermissions
+		}
+		member, binding = grant.principal, grant.binding()
+	}
 	// A new native thread has no rollout until its first turn. Loading it again
 	// would fail and is unnecessary: the creating server already owns it.
 	loaded, err := webLoadedThreads(ctx, c.client)
@@ -434,14 +451,14 @@ func (w *WebChat) prepare(ctx context.Context, c *webConnection, id string) erro
 		return err
 	}
 	if _, found := loaded[id]; found {
-		if !c.memberVerified(id, member) {
+		if !c.memberVerified(id, binding) {
 			return errWebMemberPermissions
 		}
 		return nil
 	}
 	var resumed struct {
 		webMemberPermissions
-		Thread            struct{ ID string }
+		Thread            struct{ ID, Cwd string }
 		CollaborationMode struct{ Mode string }
 	}
 	args := map[string]any{"threadId": id, "excludeTurns": true}
@@ -457,7 +474,10 @@ func (w *WebChat) prepare(ctx context.Context, c *webConnection, id string) erro
 	if resumed.Thread.ID != id {
 		return errors.New("official resume returned a different thread")
 	}
-	c.rememberMember(id, member)
+	if grant := assignedProject(ctx); grant != nil && resumed.Thread.Cwd != grant.Workspace {
+		return errWebMemberPermissions
+	}
+	c.rememberMember(id, binding)
 	c.setPlanMode(id, resumed.CollaborationMode.Mode == "plan")
 	return w.verifyOwner(ctx, c, id, true)
 }

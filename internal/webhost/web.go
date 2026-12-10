@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/codeasy-digix/codexm/internal/catalog"
 	"github.com/codeasy-digix/codexm/internal/config"
 	"github.com/codeasy-digix/codexm/internal/service"
 	"github.com/codeasy-digix/codexm/internal/webbundle"
@@ -101,6 +102,7 @@ func Command(ctx context.Context, c config.Config, self string, args []string, o
 	username := f.String("username", "", "web login username (web user)")
 	passwordStdin := f.Bool("password-stdin", false, "read web password from stdin (web user)")
 	member := f.Bool("member", false, "create or update a separate web member (web user)")
+	assigned := f.String("thread", "", "restrict this member to one existing chat and its project directory")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -112,9 +114,32 @@ func Command(ctx context.Context, c config.Config, self string, args []string, o
 	}
 	state := filepath.Join(c.StateDir(), "web")
 	if action == "user" {
-		return configureLogin(state, *username, *passwordStdin, *member, out)
+		var workspace string
+		if *assigned != "" {
+			if !*member {
+				return errors.New("--thread requires --member")
+			}
+			entry, err := catalog.Lookup(ctx, config.Expand(c.Runtime.SharedCodexHome), *assigned)
+			if err != nil || entry.ID != *assigned || !filepath.IsAbs(entry.Cwd) {
+				return errors.New("an existing local thread with a project directory is required")
+			}
+			workspace, err = filepath.EvalSymlinks(entry.Cwd)
+			if err != nil {
+				return err
+			}
+			home, err := os.UserHomeDir()
+			info, statErr := os.Stat(workspace)
+			// Never turn a home directory, its ancestors or Codex credentials into a writable project.
+			rel, _ := filepath.Rel(workspace, home)
+			inHome, _ := filepath.Rel(home, workspace)
+			if err != nil || statErr != nil || !info.IsDir() || filepath.IsLocal(rel) ||
+				(filepath.IsLocal(inHome) && strings.HasPrefix(inHome, ".")) {
+				return errors.New("choose a chat with a dedicated project directory")
+			}
+		}
+		return configureLogin(state, *username, *passwordStdin, *member, *assigned, workspace, out)
 	}
-	if *username != "" || *passwordStdin || *member {
+	if *username != "" || *passwordStdin || *member || *assigned != "" {
 		return errors.New("login options require codexm web user")
 	}
 	if *webOnly && action != "start" && action != "serve" {
@@ -468,6 +493,14 @@ func runWeb(ctx context.Context, s Spec, publish func() error) error {
 	cmd.Env = append(os.Environ(), "BIND_IP=127.0.0.1", "ROOT_URL="+s.Origin, "PORT="+port, "CODEXM_BINARY="+s.Binary, "CODEXM_CONFIG="+s.Config, "CODEXM_WEB_STATE="+s.State, "CODEXM_WEB_ONLY="+strconv.FormatBool(s.WebOnly), "DO_NOT_TRACK=1", "RSPACK_DEVSERVER_PORT="+strconv.Itoa(func() int { p, _ := strconv.Atoi(port); return p + 3 }()))
 	if len(s.Args) > 0 && s.Args[0] == "main.js" {
 		cmd.Env = append(cmd.Env, "CODEXM_WEB_TERMINAL_PTY="+filepath.Join(s.Directory, "native", "web-terminal-pty"))
+		if os.Getenv("MONGO_URL") == "" {
+			dir, err := filepath.EvalSymlinks(filepath.Join(s.State, "history-cache"))
+			socket := filepath.Join(dir, "mongodb.sock")
+			if err != nil || !privateMongoPath(dir, os.ModeDir) || !privateMongoPath(socket, os.ModeSocket) {
+				return errors.New("Meteor accounts require the private history-cache MongoDB socket or MONGO_URL")
+			}
+			cmd.Env = append(cmd.Env, "MONGO_URL=mongodb://"+url.PathEscape(socket)+"/codexm_web_accounts?directConnection=true")
+		}
 	}
 	cmd.Stdout = log
 	cmd.Stderr = log
@@ -496,6 +529,15 @@ func runWeb(ctx context.Context, s Spec, publish func() error) error {
 	}
 	_ = os.Remove(filepath.Join(s.State, "ready.json"))
 	return err
+}
+
+func privateMongoPath(path string, kind os.FileMode) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode().Type() != kind || info.Mode().Perm()&0077 != 0 {
+		return false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	return ok && stat.Uid == uint32(os.Getuid())
 }
 
 func httpsOrigin(value string) (string, error) {

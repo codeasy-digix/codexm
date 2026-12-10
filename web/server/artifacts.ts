@@ -50,7 +50,7 @@ export async function serveArtifact(req: IncomingMessage, res: ServerResponse, s
   if (!(await canAccess(session, thread))) return finish(404);
   let handle: FileHandle | undefined;
   try {
-    const file = await bridge.call("web.artifact", { thread_id: thread, artifact_id: id }) as (ChatArtifact & { version: string }) | null;
+    const file = await bridge.call("web.artifact", { thread_id: thread, artifact_id: id, web_principal: auth.principal(session) }) as (ChatArtifact & { version: string }) | null;
     if (!file || file.id !== id || !fileID.test(file.version)) return finish(404);
     handle = await open(join(state, registry, thread, id + "-" + file.version), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const info = await handle.stat();
