@@ -166,7 +166,7 @@ func readGoalForChange(ctx context.Context, client *cr.Client, id, objective str
 // that also specify skills or turn settings need an explicit first turn.
 func (w *WebChat) deliverGoal(ctx context.Context, owner *webInputOwner, selected *webConnection, request Request, p webParams) (any, error) {
 	if err := w.verifyInputOwner(ctx, owner, p.Thread, owner.web == selected); err != nil {
-		return nil, err
+		return nil, beforeWebInput(err)
 	}
 	if err := w.verifyLogin(ctx, owner.web); err != nil {
 		return nil, err
@@ -207,6 +207,11 @@ func (w *WebChat) deliverGoal(ctx context.Context, owner *webInputOwner, selecte
 		return result, nil
 	}
 	result, err := w.deliverWebInput(ctx, owner, selected, request, p)
+	if errors.Is(err, errWebInputWriterNotSent) {
+		// The native goal was already acknowledged. Replaying the entire
+		// submission could activate it again.
+		return nil, errWebInputUnconfirmed
+	}
 	if err != nil {
 		return nil, err
 	}

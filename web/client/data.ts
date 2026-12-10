@@ -91,8 +91,12 @@ export async function call<T = any>(
 ): Promise<T> {
   return method("codexm.call", [name, params, operation]);
 }
-export function mutationUnconfirmed(message: string) {
-  return /outcome|확인하지 못|대기 시간이 초과|연결이 끊|unknown|timed out|deadline|EOF|disconnected|invocation-failed/i.test(message);
+export function mutationUnconfirmed(error: unknown) {
+  const failure = error as { error?: string; code?: string; message?: string } | null;
+  const code = failure?.error || failure?.code;
+  if (code === "input_not_sent") return false;
+  if (code === "outcome_unknown" || code === "invocation-failed") return true;
+  return /outcome|incomplete receipt|확인하지 못|대기 시간이 초과|연결이 끊|unknown|timed out|deadline|EOF|disconnected|invocation-failed/i.test(failure?.message ?? String(error));
 }
 let subscription: Meteor.SubscriptionHandle | undefined;
 let authEpoch = 0;

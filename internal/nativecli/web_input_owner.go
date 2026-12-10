@@ -28,15 +28,33 @@ type webInputOwner struct {
 
 var errWebForeignInput = errors.New("이 채팅을 실행하는 창에 연결할 수 없습니다. 입력은 전송되지 않았습니다.")
 
+const legacyWriterDeadline = "cannot verify writer: context deadline exceeded"
+
+var errWebWriterDeadline = errors.New(legacyWriterDeadline)
+var errWebInputWriterNotSent = errors.New("채팅의 실행 연결 확인이 지연돼 입력을 보내지 못했습니다. 작성한 내용은 그대로 있습니다.")
+
 func webWriterPIDs(ctx context.Context, home, id string) ([]int, error) {
 	pids, err := writerProcesses(ctx, home, id)
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-		pids, err = writerProcesses(ctx, home, id)
+		// A full process scan can take longer than the short foreground probe
+		// under load. Retry only this read, with time to finish the scan.
+		pids, err = writerProcessesWithin(ctx, home, id, 15*time.Second)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, errWebWriterDeadline
 	}
 	if os.IsNotExist(err) {
 		err = nil
 	}
 	return pids, err
+}
+
+// Only use at a boundary before any prompt or goal has been submitted.
+func beforeWebInput(err error) error {
+	if errors.Is(err, errWebWriterDeadline) {
+		return errWebInputWriterNotSent
+	}
+	return err
 }
 
 // Take a short-lived client lease, not the chat's writer lock. Only the native

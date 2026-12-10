@@ -316,7 +316,7 @@ func (w *WebChat) send(ctx context.Context, c *webConnection, r Request, p webPa
 		return queueWebInput(ctx, c.client, r, p)
 	}
 	if err != nil {
-		return nil, err
+		return nil, beforeWebInput(err)
 	}
 	if len(owners) > 1 {
 		return nil, errors.New("채팅을 실행하는 프로세스를 하나로 확인할 수 없습니다.")
@@ -331,7 +331,7 @@ func (w *WebChat) send(ctx context.Context, c *webConnection, r Request, p webPa
 		return nil, err
 	}
 	if err := w.prepare(ctx, c, p.Thread); err != nil {
-		return nil, err
+		return nil, beforeWebInput(err)
 	}
 	return w.sendToWriter(ctx, c, r, p, c.process.PID)
 }
@@ -370,7 +370,7 @@ func (w *WebChat) startWebTurn(ctx context.Context, owner *webInputOwner, select
 	}
 	// A draft loaded on the selected connection may not have a writer file yet.
 	if err := w.verifyInputOwner(ctx, owner, p.Thread, owner.web == selected); err != nil {
-		return nil, err
+		return nil, beforeWebInput(err)
 	}
 	if owner.web != nil && w.loginChanged(owner.web) {
 		return nil, errWebLoginDraining
@@ -381,6 +381,10 @@ func (w *WebChat) startWebTurn(ctx context.Context, owner *webInputOwner, select
 		} `json:"turn"`
 	}
 	if err := callWebInput(ctx, owner.client, "turn/start", args, &reply); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			// callWebInput returns a context error only before entering the RPC.
+			return nil, errWebInputWriterNotSent
+		}
 		if changedMode && p.Plan && errors.Is(err, errWebInputUnconfirmed) {
 			owner.web.setPlanMode(p.Thread, true)
 		}
@@ -424,8 +428,6 @@ func (w *WebChat) deliverWebInput(ctx context.Context, owner *webInputOwner, c *
 	if err := w.verifyMemberWriter(p.Thread, owner); err != nil {
 		return nil, err
 	}
-	probe, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
 	automatic := p.Mode == "immediate" && p.Turn == ""
 	if owner.web != nil {
 		if err := owner.web.verifyExecutionLogin(ctx); err != nil {
@@ -433,7 +435,9 @@ func (w *WebChat) deliverWebInput(ctx context.Context, owner *webInputOwner, c *
 		}
 	}
 	for attempt := 0; attempt < 2; attempt++ {
+		probe, cancel := context.WithTimeout(ctx, 6*time.Second)
 		delivery, err := owner.delivery(probe, p.Thread)
+		cancel()
 		if err != nil {
 			return nil, errors.New("현재 턴의 상태를 읽을 수 없습니다. 입력은 전송되지 않았습니다.")
 		}
@@ -449,8 +453,8 @@ func (w *WebChat) deliverWebInput(ctx context.Context, owner *webInputOwner, c *
 			if p.Turn != "" && delivery.TurnID != p.Turn {
 				return nil, errWebNoActiveTurn
 			}
-			if err := w.verifyInputOwner(probe, owner, p.Thread, false); err != nil {
-				return nil, err
+			if err := w.verifyInputOwner(ctx, owner, p.Thread, false); err != nil {
+				return nil, beforeWebInput(err)
 			}
 			result, err := steerWebTurn(ctx, owner.client, r, p, delivery.TurnID)
 			if attempt == 0 && automatic && rejectedWebSteer(err, delivery.TurnID) {
@@ -473,6 +477,9 @@ func steerWebTurn(ctx context.Context, client *cr.Client, r Request, p webParams
 	// the turn that was visible in the browser when the user began typing.
 	args := map[string]any{"threadId": p.Thread, "expectedTurnId": activeTurn, "clientUserMessageId": r.Operation, "input": promptInput(p)}
 	if err := callWebInput(ctx, client, "turn/steer", args, &reply); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, errWebInputWriterNotSent
+		}
 		return nil, err
 	}
 	if reply.TurnID != activeTurn {

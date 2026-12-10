@@ -235,6 +235,9 @@ test("an assigned login opens one existing native chat and can work only there",
     expect(userId).toMatch(/^[a-f0-9]{64}$/);
     expect((await call(page, "web.catalog")).result?.threads.map((t: { id: string }) => t.id)).toEqual([data.catchup]);
     expect((await call(page, "web.catalog", { archived: true })).result?.threads).toEqual([]);
+    const request_id = "assigned-receipt-verification";
+    expect((await call(page, "web.sendStatus", { thread_id: data.catchup, request_id })).result?.status).toBe("unknown");
+    expect((await call(page, "web.sendStatus", { thread_id: data.archived, request_id })).code).toBe("chat_not_found");
     expect(await page.getByRole("button", { name: "새 채팅", exact: true }).count()).toBe(0);
     for (const method of ["web.create", "web.fork", "web.archive", "web.rename", "web.usage"])
       expect((await call(page, method, { thread_id: data.catchup })).code, method).toBe("forbidden");

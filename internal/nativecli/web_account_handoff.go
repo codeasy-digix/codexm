@@ -199,7 +199,7 @@ func (w *WebChat) sendWebOnly(ctx context.Context, target *webConnection, r Requ
 			objective: goalObjective(p.Text, p.Goal),
 		})
 		if err != nil {
-			return nil, err
+			return nil, beforeWebInput(err)
 		}
 	}
 	defer owner.release()

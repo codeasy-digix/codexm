@@ -35,6 +35,55 @@ async function openFixture(page: Page, address = url!) {
   await page.goto(address);
 }
 
+test("a lost send acknowledgement recovers the draft from its receipt without resending", async ({ page }) => {
+  test.setTimeout(100_000);
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  await openFixture(page);
+  await page.getByRole("button", { name: "새 채팅", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("이 머신의 작업 폴더").fill(config.home);
+  await dialog.getByLabel("채팅을 시작할 계정").selectOption("first-browser-login");
+  await dialog.getByRole("button", { name: "채팅 만들기", exact: true }).click();
+  await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
+  const input = page.getByLabel("메시지", { exact: true });
+  const direct = page.getByRole("button", { name: "즉시 실행", exact: true });
+  await page.evaluate(() => {
+    const meteor = (window as any).Meteor, apply = meteor.apply;
+    meteor.apply = function (method: string, args: any[], options: any, callback: any) {
+      if (method !== "codexm.call" || args[0] !== "web.send") return apply.call(this, method, args, options, callback);
+      return apply.call(this, method, args, options, (error: unknown, result: any) => {
+        if (error) callback(error);
+        else sessionStorage.setItem("fixtureSendAck", result.status);
+      });
+    };
+  });
+  await input.fill("WEB_WRITER_RECEIPT_BROWSER");
+  await direct.click();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("fixtureSendAck")), { timeout: 40_000 }).toBe("accepted");
+  await expect(input).toBeDisabled();
+  await page.reload();
+  await expect(page.getByText("이전 입력이 접수된 것을 확인했습니다.", { exact: true })).toBeVisible();
+  await expect(input).toHaveValue("");
+  await expect(input).toBeEditable();
+
+  await page.evaluate(() => {
+    const meteor = (window as any).Meteor, apply = meteor.apply;
+    meteor.apply = function (method: string, args: any[], options: any, callback: any) {
+      if (method === "codexm.call" && args[0] === "web.send") {
+        queueMicrotask(() => callback(Object.assign(new Error("cannot verify writer: context deadline exceeded"), { error: "input_not_sent" })));
+        return;
+      }
+      return apply.call(this, method, args, options, callback);
+    };
+  });
+  await input.fill("WEB_WRITER_DRAFT_RETAINED");
+  await direct.click();
+  await expect(page.getByRole("alert").filter({ hasText: "cannot verify writer" })).toBeVisible();
+  await expect(input).toHaveValue("WEB_WRITER_DRAFT_RETAINED");
+  await expect(input).toBeEditable();
+  await expect(page.getByRole("button", { name: "초안 계속 편집" })).toHaveCount(0);
+});
+
 async function clickNotification(page: Page, path: string) {
   const delivered = await page.evaluate(path => new Promise<boolean>(resolve => {
     const { port1, port2 } = new MessageChannel();

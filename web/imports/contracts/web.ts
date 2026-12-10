@@ -15,6 +15,7 @@ export const bridgeContract = {
     { name: "web.usageReset", mutation: true, model: false },
     { name: "web.create", mutation: true, model: false },
     { name: "web.send", mutation: true, model: true },
+    { name: "web.sendStatus", mutation: false, model: false },
     { name: "web.interrupt", mutation: true, model: false },
     { name: "web.exit", mutation: true, model: false },
     { name: "web.resume", mutation: true, model: true },

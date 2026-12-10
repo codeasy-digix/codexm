@@ -69,6 +69,11 @@ func (w *WebChat) readOwnedQueue(id string) ([]webQueuedInput, error) {
 		if q[i].Goal && q[i].State == "blocked" && q[i].Detail == errWebUnfinishedGoal.Error() {
 			q[i].State = "pending"
 		}
+		// Normal web turns checked the writer immediately before turn/start.
+		// A legacy goal may already have been applied before the same error.
+		if !q[i].Goal && q[i].GUIWriter == nil && q[i].State == "blocked" && q[i].Detail == legacyWriterDeadline {
+			q[i].State, q[i].Detail = "pending", ""
+		}
 	}
 	// Older versions retained already-started, explicitly stopped handoff
 	// markers in the queue. Never show or rearm those as pending inputs.
@@ -458,7 +463,7 @@ func (w *WebChat) dispatchQueued(ctx context.Context) error {
 			continue
 		}
 		w.queueCursor = file.Name()
-		ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 		defer cancel()
 		return w.advanceOwnedQueue(ctx, id)
 	}
@@ -670,9 +675,6 @@ func (w *WebChat) startQueuedInput(ctx context.Context, owner *webInputOwner, id
 		}
 		return w.startEarlierNativeInput(ctx, owner, id, q, index, native.Data[0])
 	}
-	if err := w.verifyInputOwner(ctx, owner, id, true); err != nil {
-		return w.noteQueueWait(id, q, index, err)
-	}
 	p := webParams{Thread: id, Text: next.Text, Goal: next.Goal, Plan: next.Plan, Model: next.Model, Effort: next.Effort, ServiceTier: next.ServiceTier, Mode: "immediate",
 		UploadIDs: webUploadIDs(next.Uploads)}
 	if err := w.prepareUploads(&p); err != nil {
@@ -710,6 +712,8 @@ func (w *WebChat) finishQueuedInput(id string, q []webQueuedInput, index int, er
 			next.Detail = "전송 결과를 확인하지 못했습니다. 채팅을 확인해 주세요."
 		case errors.Is(err, errWebUnfinishedGoal):
 			next.State, next.Detail = "pending", errWebUnfinishedGoal.Error()
+		case errors.Is(err, errWebInputWriterNotSent):
+			next.State, next.Detail = "pending", "채팅의 실행 연결을 다시 확인한 뒤 자동으로 전송합니다."
 		default:
 			next.State, next.Detail = "blocked", cr.SafeText(err.Error())
 		}

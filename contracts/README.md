@@ -15,6 +15,11 @@ Mutations require the authenticated browser owner and an operation ID. Native
 ChatGPT identity, writer ownership and expected active turn are validated where
 needed. No native DB/history/lock writes or automatic input replay are allowed.
 
+`web.sendStatus` lets a reconnected browser look up one submission by chat
+and operation ID. The bridge retries timed-out writer lookups before dispatch.
+The durable queue can retry a confirmed unsent input. An unknown delivery
+remains pending review to prevent duplicate turns.
+
 `web/imports/contracts/web.ts` declares that exact optional surface. Meteor
 compares it with live capabilities before enabling requests. Normal TUI/menu
 capabilities remain unchanged. See [web usage](../docs/local-web.md) and the

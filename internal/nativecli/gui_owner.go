@@ -55,6 +55,10 @@ func sameProcess(ctx context.Context, p processIdentity) bool {
 	return err == nil && now.Started == p.Started
 }
 func writerProcesses(ctx context.Context, shared, id string) ([]int, error) {
+	return writerProcessesWithin(ctx, shared, id, 4*time.Second)
+}
+
+func writerProcessesWithin(ctx context.Context, shared, id string, budget time.Duration) ([]int, error) {
 	if !threadID.MatchString(id) {
 		return nil, errors.New("invalid chat UUID")
 	}
@@ -62,7 +66,7 @@ func writerProcesses(ctx context.Context, shared, id string) ([]int, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
 	b, err := exec.CommandContext(ctx, "lsof", "-nP", "-t", "--", file).Output()
 	if ctx.Err() != nil {

@@ -38,6 +38,16 @@ type Props = {
 type SendMode = "immediate" | "relay" | "queue";
 type Handoff = { mode: "relay" | "immediate"; turn?: string };
 
+function sendParameters(thread: string, account: string, draft: PromptDraft, mode: SendMode, switchAccount: boolean) {
+  const params: Record<string, unknown> = { thread_id: thread, account, text: draft.text, mode,
+    skills: draft.skills.map(skill => skill.id), goal: draft.goal, plan: !!draft.plan, switch_account: mode !== "relay" && switchAccount };
+  if (draft.uploads?.length) params.uploads = draft.uploads.map(file => file.id);
+  return params;
+}
+
+type SendReceipt = { status: "pending" | "unknown" | "needs_proof" | "not_sent" | "accepted" | "relay";
+  thread_id?: string; relay_id?: string; handoff?: string };
+
 export function Composer({ admin, assigned, principal, chat, online, account, accountAvailable, webOnly, history, liveTurn, observedTurn, models,
   modelsLoading, modelsFailed, selection, onCommand, onQueueChanged, onSent, pendingAccountChange, switchAccount, suggestion }: Props) {
   const queueModifier = queueModifierForPlatform(navigator.platform);
@@ -82,6 +92,8 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
   const plainMessage = !draft.goal && !draft.plan && draft.skills.length === 0;
   const relayingDraft = !!relayID && draft.text === relayText.current;
   const uncertain = !!draft.pending && !busy && !relayingDraft;
+  const [receiptCheck, setReceiptCheck] = useState<{ id: string; checking: boolean }>();
+  const checkingReceipt = uncertain && (receiptCheck?.id !== draft.pending || receiptCheck?.checking);
   const lastSavedTurn = history?.turns.at(-1);
   const starting = continued?.previous === lastSavedTurn?.id ? continued : undefined;
   const startingTurn = starting?.turnId && starting.turnId !== liveTurn?.id ? starting.turnId : undefined;
@@ -150,6 +162,67 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
     if (mounted.current) setDraft(next);
   }
 
+  const recoverySettings = useRef({ account, principal, turnSettings });
+  recoverySettings.current = { account, principal, turnSettings };
+  useEffect(() => {
+    const operation = draft.pending;
+    if (!operation || !online || busy || relayID) return;
+    let closed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const started = Date.now();
+    let delay = 1500;
+    async function check(operation: string) {
+      const params = { thread_id: chat.id, request_id: operation };
+      let receipt: SendReceipt | undefined;
+      try {
+        receipt = await call<SendReceipt>("web.sendStatus", params);
+        if (closed || draftRef.current.pending !== operation) return;
+        if (receipt.status === "needs_proof") {
+          const { account, principal, turnSettings } = recoverySettings.current;
+          const old = sendParameters(chat.id, account, draftRef.current, "immediate", false);
+          const variants = Object.keys(turnSettings).length ? [turnSettings, {}] : [{}];
+          for (const settings of variants) {
+            const prior_input = { ...old, ...settings, web_principal: principal };
+            receipt = await call<SendReceipt>("web.sendStatus", { ...params, prior_input });
+            if (closed || draftRef.current.pending !== operation) return;
+            if (receipt.status === "not_sent") break;
+          }
+          if (receipt.status !== "not_sent") {
+            setReceiptCheck({ id: operation, checking: false });
+            return;
+          }
+        }
+      } catch { /* A reconnect can make the receipt available on the next read. */ }
+      if (closed || draftRef.current.pending !== operation) return;
+      if (receipt?.status === "accepted") {
+        settle(operation, true);
+        setError("");
+        setNotice("이전 입력이 접수된 것을 확인했습니다.");
+        refresh.current(receipt.thread_id);
+      } else if (receipt?.status === "not_sent") {
+        settle(operation, false);
+        setError("");
+        setNotice("이전 입력이 전송되지 않아 초안을 복구했습니다. 그대로 다시 보낼 수 있습니다.");
+      } else if (receipt?.status === "relay" && receipt.relay_id) {
+        relayText.current = draftRef.current.text;
+        relayOperation.current = operation;
+        sessionStorage.setItem(relayKey, receipt.relay_id);
+        if (receipt.handoff) sessionStorage.setItem(`${relayKey}.handoff`, receipt.handoff);
+        setRelayHandoff(receipt.handoff || "");
+        setRelayID(receipt.relay_id);
+      } else {
+        const again = Date.now() - started < 125_000;
+        setReceiptCheck({ id: operation, checking: again && receipt?.status === "pending" });
+        if (again) {
+          timer = setTimeout(() => void check(operation), delay);
+          delay = Math.min(delay * 2, 15000);
+        }
+      }
+    }
+    void check(operation);
+    return () => { closed = true; clearTimeout(timer); };
+  }, [draft.pending, online, busy, chat.id, relayID, relayKey, draftKey]);
+
   useEffect(() => {
     if (!relayID || !online) return;
     let closed = false;
@@ -214,10 +287,7 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
       setError("선택한 계정을 사용할 수 없습니다. 헤더에서 다른 계정을 골라 주세요.");
       return "rejected";
     }
-    const parameters: Record<string, unknown> = { thread_id: chat.id, account, text: sent.text, mode,
-      skills: sent.skills.map(skill => skill.id), goal: sent.goal, plan: !!sent.plan,
-      switch_account: mode !== "relay" && switchAccount };
-    if (sent.uploads?.length) parameters.uploads = sent.uploads.map(file => file.id);
+    const parameters = sendParameters(chat.id, account, sent, mode, switchAccount);
     if (transfer) {
       parameters.gui_handoff = true;
       if (transfer.turn) parameters.turn_id = transfer.turn;
@@ -280,7 +350,7 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
     } catch (e) {
       const message = (e as Error).message;
       setError(message);
-      if (mutationUnconfirmed(message)) {
+      if (mutationUnconfirmed(e)) {
         return "unknown";
       }
       if (!recalled) settle(operation, false);
@@ -375,8 +445,9 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
     {settingsBlocked && settingsError && <p role={modelsLoading ? "status" : "alert"}
       className={modelsLoading ? "owner-note" : "inline-error"}>{settingsError}</p>}
     {error && <p role="alert" className="inline-error">{error}</p>}
-    {uncertain && <p className="inline-error">대화나 큐에서 이전 전송 결과를 확인하세요. <button type="button"
-      className="text-button" onClick={() => save({ ...draft, pending: undefined })}>초안 계속 편집</button></p>}
+    {checkingReceipt ? <p role="status" className="owner-note">이전 입력의 접수 여부를 확인하고 있습니다…</p> :
+      uncertain && <p className="inline-error">대화나 큐에서 이전 전송 결과를 확인하세요. <button type="button"
+        className="text-button" onClick={() => { setError(""); save({ ...draft, pending: undefined }); }}>초안 계속 편집</button></p>}
     <div className="composer">
       {draft.uploads?.length ? <ul className="composer-uploads" aria-label="첨부한 파일">
         {draft.uploads.map(file => <li key={file.id}>
@@ -392,7 +463,7 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
         event.currentTarget.value = "";
         void addUploads(files);
       }} />
-      <PromptEditor assigned={assigned} admin={admin} thread={chat.id} account={account} draft={draft} disabled={busy}
+      <PromptEditor assigned={assigned} admin={admin} thread={chat.id} account={account} draft={draft} disabled={busy || uncertain}
         onChange={next => { if (!inFlight.current) save(next); }} suggestion={active || relayID ? undefined : suggestion}
         onCommand={onCommand}
         placeholder={active ? "현재 작업에 개입하거나 다음 요청을 큐에 추가하세요" :

@@ -69,7 +69,7 @@ func (g *webAssignment) permits(method string, p webParams) bool {
 		return false
 	}
 	switch method {
-	case "web.thread", "web.history", "web.items", "web.item", "web.pending", "web.activity", "web.artifact", "web.artifacts", "web.models", "web.interrupt", "web.resume":
+	case "web.thread", "web.history", "web.items", "web.item", "web.pending", "web.activity", "web.artifact", "web.artifacts", "web.models", "web.interrupt", "web.resume", "web.sendStatus":
 		return true
 	case "web.send":
 		return p.Mode == "immediate" || p.Mode == "steer" || p.Mode == "queue"

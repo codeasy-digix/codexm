@@ -25,7 +25,7 @@ var WebMethods = []Method{
 	{"web.catalog", false, false}, {"web.history", false, false}, {"web.items", false, false}, {"web.item", false, false},
 	{"web.models", false, false}, {"web.activity", false, false},
 	{"web.thread", false, false}, {"web.usage", false, false}, {"web.usageReset", true, false},
-	{"web.create", true, false}, {"web.send", true, true}, {"web.interrupt", true, false}, {"web.exit", true, false},
+	{"web.create", true, false}, {"web.send", true, true}, {"web.sendStatus", false, false}, {"web.interrupt", true, false}, {"web.exit", true, false},
 	{"web.resume", true, true},
 	{"web.queueUpdate", true, false}, {"web.queueCancel", true, false},
 	{"web.queuePause", true, false}, {"web.queueResume", true, true},
@@ -87,6 +87,7 @@ type webParams struct {
 	Pinned          bool            `json:"pinned"`
 	Limit           int             `json:"limit"`
 	Request         string          `json:"request_id"`
+	PriorInput      json.RawMessage `json:"prior_input"`
 	Response        json.RawMessage `json:"response"`
 	Confirmation    string          `json:"confirmation"`
 	After           int64           `json:"after_ms"`
@@ -337,6 +338,8 @@ func (w *WebChat) Dispatch(ctx context.Context, r Request) (any, error) {
 
 func (w *WebChat) dispatch(ctx context.Context, r Request, p webParams) (any, error) {
 	switch r.Method {
+	case "web.sendStatus":
+		return webSendStatus(w.c, r.Owner, p)
 	case "web.legacyThreads":
 		return w.legacyThreadIDs(ctx)
 	case "web.catalog":

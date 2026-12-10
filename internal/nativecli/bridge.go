@@ -38,9 +38,11 @@ type Request struct {
 }
 type operation struct {
 	Fingerprint string          `json:"fingerprint"`
+	SendThread  string          `json:"send_thread,omitempty"`
 	Done        bool            `json:"done"`
 	Result      json.RawMessage `json:"result,omitempty"`
 	Error       string          `json:"error,omitempty"`
+	ErrorCode   string          `json:"error_code,omitempty"`
 }
 type Params struct {
 	Thread   string `json:"thread_id"`
@@ -168,17 +170,42 @@ func Dispatch(ctx context.Context, c config.Config, self string, r Request) (any
 	return mutate(c, r, call, true)
 }
 
+var operationID = regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`)
+
+func operationFile(c config.Config, owner, id string) string {
+	key := sha256.Sum256([]byte(owner + "\x00" + id))
+	return filepath.Join(root(c), "operations", hex.EncodeToString(key[:])+".json")
+}
+
+func bridgeErrorCode(err error) string {
+	switch {
+	case errors.Is(err, errWebInputWriterNotSent):
+		return "input_not_sent"
+	case errors.Is(err, errWebInputUnconfirmed):
+		return "outcome_unknown"
+	default:
+		return "request_failed"
+	}
+}
+
 func mutate(c config.Config, r Request, call func() (any, error), persistResult bool) (any, error) {
-	if r.Owner == "" || !regexp.MustCompile(`^[A-Za-z0-9_-]{16,128}$`).MatchString(r.Operation) {
+	if r.Owner == "" || !operationID.MatchString(r.Operation) {
 		return nil, errors.New("authenticated owner and operation id required")
 	}
-	key := sha256.Sum256([]byte(r.Owner + "\x00" + r.Operation))
 	finger := sha256.Sum256(append([]byte(r.Method+"\x00"), r.Params...))
-	file := filepath.Join(root(c), "operations", hex.EncodeToString(key[:])+".json")
+	file := operationFile(c, r.Owner, r.Operation)
 	if e := os.MkdirAll(filepath.Dir(file), 0700); e != nil {
 		return nil, e
 	}
 	op := operation{Fingerprint: hex.EncodeToString(finger[:])}
+	if r.Method == "web.send" {
+		var input struct {
+			Thread string `json:"thread_id"`
+		}
+		if json.Unmarshal(r.Params, &input) == nil && threadID.MatchString(input.Thread) {
+			op.SendThread = input.Thread
+		}
+	}
 	f, e := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if os.IsExist(e) {
 		b, err := os.ReadFile(file)
@@ -193,6 +220,12 @@ func mutate(c config.Config, r Request, call func() (any, error), persistResult 
 			return nil, errors.New("previous outcome unknown; inspect the terminal before retrying")
 		}
 		if saved.Error != "" {
+			switch saved.ErrorCode {
+			case "input_not_sent":
+				return nil, errWebInputWriterNotSent
+			case "outcome_unknown":
+				return nil, errWebInputUnconfirmed
+			}
 			return nil, errors.New(saved.Error)
 		}
 		if !persistResult {
@@ -215,6 +248,9 @@ func mutate(c config.Config, r Request, call func() (any, error), persistResult 
 	op.Done = true
 	if e != nil {
 		op.Error = cr.SafeText(e.Error())
+		if op.SendThread != "" {
+			op.ErrorCode = bridgeErrorCode(e)
+		}
 	} else if persistResult {
 		op.Result, e = json.Marshal(result)
 		if e != nil {
@@ -285,7 +321,7 @@ func serve(ctx context.Context, c config.Config, self string, in io.Reader, out 
 		reply := map[string]any{"protocolVersion": 1, "id": r.ID, "result": result}
 		if e != nil {
 			delete(reply, "result")
-			reply["error"] = map[string]string{"code": "request_failed", "message": cr.SafeText(e.Error())}
+			reply["error"] = map[string]string{"code": bridgeErrorCode(e), "message": cr.SafeText(e.Error())}
 		}
 		if e = encoder.Encode(reply); e != nil {
 			return e
