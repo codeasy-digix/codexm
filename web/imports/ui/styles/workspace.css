@@ -1,5 +1,6 @@
 :root {
   --canvas: #fff;
+  --commentary-text: #6b6b6b;
   --panel: #fff;
   --field-line: #dce2dc;
   --hover: #eef2ee;
@@ -17,6 +18,7 @@
   color: #e5e6eb;
   background: var(--canvas);
   --canvas: #1c1d20;
+  --commentary-text: #a9a9a9;
   --panel: #27282d;
   --muted: #aeb1b7;
   --line: #3a3c43;
@@ -95,6 +97,8 @@ button:hover { background: var(--hover); }
 .sections button[aria-pressed="true"], .sidebar button.selected { background: var(--row-current); color: var(--accent); }
 .chat-header-controls select { color: inherit; }
 .assistant-message, .empty-conversation h2 { color: inherit; }
+.commentary-message { color: var(--commentary-text); font-size: 13px; }
+.commentary-message blockquote { color: inherit; }
 .assistant-message + .user-message { margin-top: 16px; }
 .message-pane { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .message-scroll { overflow-anchor: none; }

@@ -48,7 +48,6 @@
 .activity-footer{flex-shrink:0;width:min(100% - 32px,814px);margin:7px auto 1px;font-size:11px;min-height:18px}
 .activity-footer+.composer-wrap{padding-top:4px}
 .live-message{white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:16px}
-.commentary-message{color:var(--muted);font-size:13px}
 
 .markdown-table-scroll {
   max-width: 100%;
