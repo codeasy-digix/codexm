@@ -1,5 +1,5 @@
 import React, { useRef, useState } from "react";
-import { effortLabel, type ChatModel } from "../contracts/web";
+import { effortLabel, modelsForPicker, type ChatModel } from "../contracts/web";
 import { chatShortcutStorageKey, defaultChatShortcuts, shortcutFromEvent, shortcutLabel, type ChatShortcuts, type ShortcutAction } from "./chat-shortcuts";
 
 type DraftBinding = { id: number; shortcut: string; action?: ShortcutAction };
@@ -88,7 +88,7 @@ export function ShortcutSettings({ bindings, models, modelsLoading, modelError, 
             <option value="reset">채팅 기본 모델·effort로 복원</option>
             {unavailable && <option value={optionValue(current)}>{current.value} (현재 목록에 없음)</option>}
             <optgroup label="모델">
-              {models.map(model => <option key={model.model} value={`model:${model.model}`}>{model.displayName || model.model}</option>)}
+              {modelsForPicker(models).map(model => <option key={model.model} value={`model:${model.model}`}>{model.displayName || model.model}</option>)}
             </optgroup>
             <optgroup label="Reasoning effort">
               {efforts.map(effort => <option key={effort} value={`effort:${effort}`}>{effortLabel(effort)}</option>)}

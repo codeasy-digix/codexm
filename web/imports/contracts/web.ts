@@ -232,6 +232,12 @@ export type ChatModel = {
   fast?: boolean;
 };
 
+export function modelsForPicker(models: ChatModel[]) {
+  const index = models.findIndex(model => model.model === "gpt-6.3-astra");
+  if (index <= 0) return models;
+  return [models[index], ...models.slice(0, index), ...models.slice(index + 1)];
+}
+
 export type TurnSelection = { model: string; effort: string; fast: boolean };
 export const inheritTurnSelection: TurnSelection = { model: "", effort: "", fast: false };
 

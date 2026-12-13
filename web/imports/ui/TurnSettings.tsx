@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { effortLabel, inheritTurnSelection, resolveTurnSelection, type ChatModel, type ChatThread, type TurnSelection } from "../contracts/web";
+import { effortLabel, inheritTurnSelection, modelsForPicker, resolveTurnSelection, type ChatModel, type ChatThread, type TurnSelection } from "../contracts/web";
 import { HeaderPicker } from "./HeaderPicker";
 import { shortcutFromEvent, shortcutLabel, type ChatShortcuts } from "./chat-shortcuts";
 
@@ -63,7 +63,7 @@ export function TurnSettings({ chat, models, loading, modelError, retryModels, s
     return keys.map(([shortcut]) => shortcutLabel(shortcut)).join(", ");
   }
 
-  const modelOptions = models.map(model => ({
+  const modelOptions = modelsForPicker(models).map(model => ({
     value: model.model, text: model.displayName || model.model, isDefault: model.model === inheritedModel?.model,
     shortcut: bindingHint("model", model.model),
   }));

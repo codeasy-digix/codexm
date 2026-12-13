@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { method } from "../../client/data";
 import type { ChatSettings, ChatSettingsPatch } from "../contracts/chat-settings";
-import { effortLabel, type Catalog } from "../contracts/web";
+import { effortLabel, modelsForPicker, type Catalog } from "../contracts/web";
 import { useChatModels } from "./chat-hooks";
 
 export function ChatDefaultsSettings({ admin, accounts, values, defaultLabel, available, error }: {
@@ -60,7 +60,7 @@ export function ChatDefaultsSettings({ admin, accounts, values, defaultLabel, av
         onChange={event => change({ model: event.target.value || undefined })}>
         <option value="">모델 선택</option>
         {patch.model && !selected && <option value={patch.model}>{patch.model}{!loading && " (선택 불가)"}</option>}
-        {models.map(option => <option key={option.model} value={option.model}>{option.displayName || option.model}</option>)}
+        {modelsForPicker(models).map(option => <option key={option.model} value={option.model}>{option.displayName || option.model}</option>)}
       </select></label>
       <label>Reasoning effort<select value={patch.effort ?? ""} disabled={saving || !available}
         onChange={event => change({ effort: event.target.value || undefined })}>

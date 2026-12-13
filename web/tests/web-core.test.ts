@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { composerAction,queueModifierForPlatform,mergeTurns,mergeLiveTurn,orderTurnItems,chatTitle,type ChatTurn } from "../imports/contracts/web.ts";
+import { composerAction,queueModifierForPlatform,mergeTurns,mergeLiveTurn,orderTurnItems,chatTitle,modelsForPicker,resolveTurnSelection,inheritTurnSelection,type ChatModel,type ChatTurn } from "../imports/contracts/web.ts";
 import { chatShortcutStorageKey, defaultChatShortcuts, readChatShortcuts, shortcutFromEvent, shortcutLabel } from "../imports/ui/chat-shortcuts.ts";
 
 test("composer distinguishes platform queue shortcuts, intervention, IME and explicit newlines", () => {
@@ -18,6 +18,22 @@ test("composer distinguishes platform queue shortcuts, intervention, IME and exp
       assert.equal(composerAction({ ...enter, [queueKey]: true, ...keys }, modifier), null);
     }
   }
+});
+
+test("pickers promote GPT-6.3 Astra only when the account offers it", () => {
+  const model = (id: string): ChatModel =>
+    ({ model: id, displayName: id, isDefault: false, defaultEffort: "medium", efforts: ["medium"] });
+  const sol = model("gpt-6.2-sol");
+  const astra = model("gpt-6.3-astra");
+  const earlier = model("gpt-6.2-astra");
+  const supported = [sol, astra, earlier];
+  const limited = [sol, earlier];
+
+  assert.deepEqual(modelsForPicker(supported), [astra, sol, earlier]);
+  assert.deepEqual(supported, [sol, astra, earlier]);
+  assert.equal(modelsForPicker(limited), limited);
+  const chat = { id: "fixture", cwd: "/fixture", status: { type: "idle" }, updatedAt: 0 };
+  assert.equal(resolveTurnSelection(chat, supported, inheritTurnSelection).selectedModel, sol);
 });
 
 test("model and effort shortcut defaults use Command+Shift and reserve the composer keys", () => {
