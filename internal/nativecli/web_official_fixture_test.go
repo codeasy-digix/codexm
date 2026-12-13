@@ -153,6 +153,8 @@ func newGUIControlFixtureDuration(t *testing.T, transport string, timeout time.D
 			phase, text := "final_answer", "완료 전에도 보이는 답변"
 			if foreignProgress {
 				messageID, phase, text = "fixture-progress", "commentary", "외부 작업이 기록한 진행 안내"
+			} else if strings.Contains(string(body), "WEB_MARKDOWN_VIEW_FIXTURE") {
+				text += "\n\n### 스트리밍 제목\n\n**강조된 문장**\n\n| 이름 | 값 |\n| --- | --- |\n| 항목 | 예시 값 |\n\n```text\n코드 표기\n```\n"
 			}
 			writeFixtureStreamEvent(w, map[string]any{"type": "response.output_item.added", "output_index": 0, "item": map[string]any{
 				"id": messageID, "type": "message", "role": "assistant", "phase": phase, "content": []any{},

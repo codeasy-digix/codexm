@@ -84,6 +84,34 @@ test("a lost send acknowledgement recovers the draft from its receipt without re
   await expect(page.getByRole("button", { name: "초안 계속 편집" })).toHaveCount(0);
 });
 
+test("native input spaces and streaming Markdown render before the turn ends", async ({ page }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  await openFixture(page);
+  await page.getByRole("button", { name: "새 채팅", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("이 머신의 작업 폴더").fill(config.home);
+  await dialog.getByLabel("채팅을 시작할 계정").selectOption("first-browser-login");
+  await dialog.getByRole("button", { name: "채팅 만들기", exact: true }).click();
+  await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
+
+  const marker = "GUI_FIXTURE_ACTIVE_BROWSER WEB_MARKDOWN_VIEW_FIXTURE";
+  const literal = "```html\n&#x20;\n```\n`&#x20;` &lt;tag&gt;";
+  await page.getByLabel("메시지", { exact: true }).fill(`${marker}\n첫째 줄&#x20;\n둘째 줄&#32;\n\n${literal}`);
+  await page.getByRole("button", { name: "즉시 실행", exact: true }).click();
+
+  const prompt = page.locator(".user-message p").filter({ hasText: marker });
+  await expect.poll(() => prompt.textContent()).toBe(`${marker}\n첫째 줄 \n둘째 줄 \n\n${literal}`);
+  const live = page.locator(".live-message");
+  await expect(live.getByRole("heading", { name: "스트리밍 제목" })).toBeVisible();
+  await expect(live.locator("strong")).toHaveText("강조된 문장");
+  await expect(live.getByRole("table").getByRole("cell", { name: "예시 값" })).toBeVisible();
+  await expect(live.locator("pre code")).toHaveText("코드 표기");
+  const stop = page.getByRole("button", { name: "현재 턴 중지" });
+  await expect(stop).toBeVisible();
+  await stop.click();
+  await expect(stop).toHaveCount(0);
+});
+
 async function clickNotification(page: Page, path: string) {
   const delivered = await page.evaluate(path => new Promise<boolean>(resolve => {
     const { port1, port2 } = new MessageChannel();

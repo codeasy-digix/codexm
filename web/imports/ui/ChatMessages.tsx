@@ -23,6 +23,21 @@ export function inputText(content?: Array<{type: string; text?: string}>) {
     ["audio", "localAudio", "file", "localFile", "video", "localVideo"].includes(part.type) ? "[파일 첨부]" : "")).filter(Boolean).join("\n");
 }
 
+function displayNativeInput(text: string) {
+  if (!/&#(?:x20|32);/i.test(text)) return text;
+  let fence = "";
+  return text.replace(/^[^\r\n]+/gm, line => {
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (marker && (!fence || marker[1].startsWith(fence) && !marker[2].trim())) {
+      fence = fence ? "" : marker[1];
+      return line;
+    }
+    if (fence || /^(?: {4}|\t)/.test(line)) return line;
+    // The desktop editor can store trailing spaces as numeric entities.
+    return line.replace(/(?<!\\)(?:&#(?:x20|32);)+(?=[ \t]*$)/i, spaces => spaces.replace(/&#(?:x20|32);/gi, " "));
+  });
+}
+
 type WorkPage = { data: WorkItemEntry[]; nextCursor?: string | null; cursor?: string };
 
 type WorkProps = { thread: string; turn: ChatTurn; account: string; active: boolean };
@@ -336,8 +351,9 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, account, external,
             </a>);
           }
         }
-        if (!attachments.size) return <UserMessage key={item.id} text={inputText(item.content)} />;
-        const text = inputText(item.content?.filter((_part, i) => !attachments.has(i)));
+        const content = attachments.size ? item.content?.filter((_part, i) => !attachments.has(i)) : item.content;
+        const text = displayNativeInput(inputText(content));
+        if (!attachments.size) return <UserMessage key={item.id} text={text} />;
         return <div key={item.id} className="user-message attached-message">
           <span className="sr-only">나</span>
           {text && <p>{text}</p>}
@@ -359,10 +375,10 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, account, external,
       const label = item.type === "plan" ? "계획" : item.type === "exitedReviewMode" ? "리뷰 결과" : "";
       const body = typeof item.review === "string" ? item.review : item.text || "";
       if (!body) return null;
-      const classes = `assistant-message ${item.streaming ? "live-message" : "markdown"}${item.phase === "commentary" ? " commentary-message" : ""}`;
+      const classes = `assistant-message markdown${item.streaming ? " live-message" : ""}${item.phase === "commentary" ? " commentary-message" : ""}`;
       return <div className={classes} key={item.id}>
         {label && <strong className="chat-command-result">{label}</strong>}
-        {item.streaming ? body : <MessageMarkdown body={body} media={media} />}
+        <MessageMarkdown body={body} media={media} />
       </div>;
     };
     const limit = 24;
