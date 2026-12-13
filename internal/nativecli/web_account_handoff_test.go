@@ -355,7 +355,7 @@ func TestWebResumeStoppedTurnLeavesFollowingInputPaused(t *testing.T) {
 	if err != nil || resumed["thread_id"] != id || resumed["turn_id"] == turn {
 		t.Fatal("the same chat did not start a continuation", resumed, err)
 	}
-	assertFixtureModelLogin(t, f, ContinuePrompt, "alpha")
+	assertFixtureModelLogin(t, f, `"text":"continue"`, "alpha")
 	if _, err := call("web.resume", params); err == nil {
 		t.Fatal("the same stopped turn was resumed twice")
 	}

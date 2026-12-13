@@ -111,6 +111,6 @@ func (w *WebChat) resumeStoppedTurn(ctx context.Context, target *webConnection, 
 	if p.ServiceTier != "" && p.ServiceTier != "default" && p.ServiceTier != "fast" {
 		return nil, errors.New("Fast 설정은 fast 또는 default여야 합니다.")
 	}
-	return w.startWebTurn(ctx, owner, target, r, webParams{Thread: p.Thread, Text: ContinuePrompt,
+	return w.startWebTurn(ctx, owner, target, r, webParams{Thread: p.Thread, Text: "continue",
 		Model: p.Model, Effort: p.Effort, ServiceTier: p.ServiceTier})
 }

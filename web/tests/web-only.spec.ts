@@ -897,12 +897,13 @@ test("stopping a chat with no waiting input leaves the queue empty and the run b
   await expect(input).toHaveValue("");
   await run.click();
   await expect(stop).toBeEnabled();
-  await expect(page.locator(".user-message").getByText(/^이 채팅에서 진행하던 미완료 작업을 계속 진행하세요/)).toHaveCount(1);
+  const continued = page.locator(".user-message").getByText("continue", { exact: true });
+  await expect(continued).toHaveCount(1);
   await stop.click();
   await expect(run).toHaveAttribute("title", "중단한 작업 이어가기");
   await input.fill("continue");
   await run.click();
-  await expect(page.locator(".user-message").getByText("continue", { exact: true })).toBeVisible();
+  await expect(continued).toHaveCount(2);
   await expect(page).toHaveURL(address);
   await expect(page.locator(".queue-entry")).toHaveCount(0);
   await stop.click();
@@ -1093,7 +1094,8 @@ test("an account change only takes effect when a chat input is submitted", async
   await expect(account).toHaveValue("first-browser-login");
   await expect(input).toHaveValue("");
   await page.getByRole("button", { name: "즉시 실행", exact: true }).click();
-  await expect(page.locator(".user-message").getByText(/^이 채팅에서 진행하던 미완료 작업을 계속 진행하세요/)).toHaveCount(2);
+  const continued = page.locator(".user-message").getByText("continue", { exact: true });
+  await expect(continued).toHaveCount(1);
   await expect(paused).toBeVisible();
   expect(pendingCount()).toBe(2);
   await expect(resumeQueue).toHaveCount(0);
@@ -1101,7 +1103,7 @@ test("an account change only takes effect when a chat input is submitted", async
   await resumeQueue.click();
   await expect(paused).toHaveCount(0);
   await expect.poll(pendingCount).toBe(0);
-  await expect(page.locator(".user-message").getByText(/^이 채팅에서 진행하던 미완료 작업을 계속 진행하세요/)).toHaveCount(2);
+  await expect(continued).toHaveCount(1);
   await expect(page.locator(".user-message p").filter({ hasText: /편집 후 대기한 입력|일시 중지 중에 등록한 입력/ }))
     .toHaveText(["편집 후 대기한 입력", later]);
   await expect(page.getByRole("status", { name: "현재 작업 상태" })).toHaveText("작업 완료");
