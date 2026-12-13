@@ -21,7 +21,23 @@ supervisor·manager·policy·daemon·tui 패키지의 실행 심벌이 없다.
    모델·effort·권한·목표를 codexm이 다시 지정하지 않는다.
 6. 선택적 이전 웹에서는 같은 CLI를 `tmux -L codex`의 이름 있는 세션에서 실행하고 출력과 입력만 전달한다.
 
-설치된 공식 CLI를 실행 시점에 찾으며 과거 관리 엔진 pin을 사용하지 않는다.
+전용 버전을 지정하면 CodexM이 새로 여는 CLI와 웹 App Server에서 사용한다.
+설정에 `runtime.codex_binary`가 있으면 그 경로를 우선한다. 전용 버전이나 경로가
+설정되기 전에는 기존 공식 CLI를 찾는다.
+
+```sh
+codexm runtime status
+codexm runtime pin /absolute/path/to/official/codex-package
+```
+
+`pin`에는 공식 배포본의 `codex-package.json`과 `bin/codex`가 함께 있는
+디렉터리를 지정한다. 보조 실행 파일과 리소스까지 새 버전 디렉터리에 복사하고,
+실행 버전과 App Server 프로토콜을 검사한 뒤 전용 버전 링크를 교체한다.
+전용 버전은 기본적으로 `~/.local/share/codexm/official-runtime`에 저장된다.
+이전 버전으로 돌아갈 때는 보관된 버전 디렉터리를 `pin`에 지정한다.
+실행 중인 CLI와 웹 연결은 시작할 때의 실행 파일을 계속 사용한다.
+웹 전체를 새 버전으로 전환할 때는 작업이 끝나고 웹 터미널이 닫힌 뒤 서비스를 재시작한다.
+
 `codexm account`의 터미널 계정 선택·브라우저/기기 인증·기본 인증 변경은 유지한다.
 등록 해제는 인증·대화·과거 작업을 보존하며 현재 실행을 자동 재배정하지 않는다.
 

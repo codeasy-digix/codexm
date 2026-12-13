@@ -17,7 +17,7 @@ import (
 func NewNativeLoginBroker(ctx context.Context, c config.Config) *LoginBroker {
 	b := NewLoginBroker(ctx, c)
 	b.start = func(ctx context.Context, c config.Config, home string) (loginTransport, error) {
-		r, err := cr.Locate(c)
+		r, err := cr.LocateNative(c)
 		if err != nil {
 			return nil, err
 		}

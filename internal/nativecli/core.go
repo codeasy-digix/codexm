@@ -73,15 +73,9 @@ func Load(filename string) (config.Config, error) {
 	return c, nil
 }
 
-// Resolver uses the currently installed official command, not a manager engine
-// pin. Resolving npm's official launcher is shared with the existing account code.
+// Resolver uses the official runtime selected for the compact product.
 func Resolver(c config.Config) (cr.Resolver, error) {
-	if c.Runtime.CodexBinary == "" {
-		if p, err := exec.LookPath("codex"); err == nil {
-			c.Runtime.CodexBinary = p
-		}
-	}
-	return cr.Locate(c)
+	return cr.LocateNative(c)
 }
 
 type Account struct {
@@ -127,6 +121,7 @@ type Launch struct {
 	Pane              string           `json:"pane,omitempty"`
 	At                int64            `json:"at"`
 	Binary            string           `json:"binary"`
+	ManagedRuntime    bool             `json:"managed_runtime,omitempty"`
 	Config            string           `json:"config"`
 	Ready             bool             `json:"ready"`
 	Error             string           `json:"error,omitempty"`
@@ -226,6 +221,7 @@ func Plan(ctx context.Context, c config.Config, id, account string) (Launch, err
 		return l, err
 	}
 	l.Binary = r.Binary
+	l.ManagedRuntime = r.Managed
 	return l, nil
 }
 
@@ -354,7 +350,11 @@ func archivedState(ctx context.Context, c config.Config, id string) (bool, error
 }
 
 func ResumeArgs(l Launch) []string {
-	args := []string{l.Binary, "--no-daemon", "--no-alt-screen", "resume", l.Thread}
+	args := []string{l.Binary, "--no-daemon", "--no-alt-screen"}
+	if l.ManagedRuntime {
+		args = append(args, "-c", "check_for_update_on_startup=false")
+	}
+	args = append(args, "resume", l.Thread)
 	if l.Continue {
 		args = append(args, ContinuePrompt)
 	}

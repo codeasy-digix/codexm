@@ -53,8 +53,14 @@ func findExecOwner(ctx context.Context, c config.Config, l Launch) (execOwner, e
 	}
 	actual, err = filepath.EvalSymlinks(actual)
 	expected, expectedErr := filepath.EvalSymlinks(l.Binary)
-	if err != nil || expectedErr != nil || actual != expected {
+	if err != nil || expectedErr != nil {
 		return owner, errors.New("writer executable does not match the configured Codex runtime")
+	}
+	if actual != expected {
+		installed, err := cr.LocateInstalled(c)
+		if !l.ManagedRuntime || err != nil || actual != installed.Binary {
+			return owner, errors.New("writer executable does not match the configured Codex runtime")
+		}
 	}
 	args, err := processArguments(p.PID)
 	if err != nil || len(args) == 0 || filepath.Base(args[0]) != filepath.Base(actual) || !isExecArguments(args) {

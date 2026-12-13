@@ -365,7 +365,7 @@ func RunSession(ctx context.Context, c config.Config, filename string) error {
 	// Revalidate local index, selected login and executable immediately before use.
 	latest, e := Plan(ctx, c, l.Thread, l.Account)
 	if e == nil {
-		l.Binary, l.Cwd = latest.Binary, latest.Cwd
+		l.Binary, l.ManagedRuntime, l.Cwd = latest.Binary, latest.ManagedRuntime, latest.Cwd
 		if l.SwitchID != "" && cr.WriterBusy(config.Expand(c.Runtime.SharedCodexHome), l.Thread) {
 			e = errors.New("another writer acquired the chat during handoff; nothing was interrupted")
 		}

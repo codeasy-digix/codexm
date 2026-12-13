@@ -100,6 +100,10 @@ func DefaultPath() string {
 	}
 	return filepath.Join(xdg("XDG_CONFIG_HOME", ".config"), "codexm", "config.toml")
 }
+func NativeRuntimeDir() string {
+	return filepath.Join(xdg("XDG_DATA_HOME", ".local/share"), "codexm", "official-runtime")
+}
+
 func xdg(key, fallback string) string {
 	if p := os.Getenv(key); filepath.IsAbs(p) {
 		return p

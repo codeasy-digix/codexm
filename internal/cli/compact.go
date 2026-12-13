@@ -44,6 +44,8 @@ codexm web user --username NAME              Configure the independent web login
 codexm web --public-origin https://HOST      Use an authenticated HTTPS reverse proxy
 codexm doctor                               Check native CLI and local paths
 codexm doctor --pin-shared-storage          Configure one local SQLite home for Codex
+codexm runtime status                       Show the selected official Codex CLI
+codexm runtime pin PACKAGE_DIRECTORY        Verify and pin a private official Codex release
 codexm shell-init zsh                        Shell integration
 
 Unlocked chats resume directly; archived chats are unarchived first.
@@ -109,7 +111,7 @@ func Main(args []string) error {
 		fmt.Print(compactHelp)
 		return nil
 	}
-	allowed := map[string]bool{"": true, "list": true, "status": true, "resume": true, "open": true, "account": true, "accounts": true, "migrate-toolbar": true, "terminal": true, "app": true, "web": true, "__web": true, "__web-gui-relay": true, "__native-run": true, "__gui-reopen": true, "__handoff": true, "handoff": true, "handoff-status": true, "usage": true, "bridge": true, "doctor": true}
+	allowed := map[string]bool{"": true, "list": true, "status": true, "resume": true, "open": true, "account": true, "accounts": true, "migrate-toolbar": true, "terminal": true, "app": true, "web": true, "__web": true, "__web-gui-relay": true, "__native-run": true, "__gui-reopen": true, "__handoff": true, "handoff": true, "handoff-status": true, "usage": true, "bridge": true, "doctor": true, "runtime": true}
 	if !allowed[command] {
 		return fmt.Errorf("%q is excluded from compact codexm; use list, resume, account or web (existing work is preserved)", command)
 	}
@@ -124,6 +126,8 @@ func Main(args []string) error {
 	}
 	self, _ = filepath.EvalSymlinks(self)
 	switch command {
+	case "runtime":
+		return compactRuntime(ctx, c, args)
 	case "__handoff":
 		if len(args) != 1 {
 			return errors.New("missing handoff request")

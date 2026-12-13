@@ -131,6 +131,12 @@ func (w *WebChat) dialExternalWriter(ctx context.Context, pid int) (*cr.Client, 
 	r, _ := Resolver(w.c)
 	want, _ := filepath.EvalSymlinks(r.Binary)
 	trusted := want != "" && want == executable
+	if r.Managed && !trusted {
+		// The private launch target and the user's official PATH install have
+		// distinct paths. An external listener still needs the same PID proof.
+		installed, err := cr.LocateInstalled(w.c)
+		trusted = err == nil && installed.Binary == executable
+	}
 	for _, dir := range homes {
 		paths = append(paths, filepath.Join(dir, "app-server-control", "app-server-control.sock"))
 		managed, err := filepath.EvalSymlinks(filepath.Join(dir, "packages", "app-server-daemon", "current", "bin", "codex"))

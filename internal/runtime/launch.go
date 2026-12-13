@@ -19,6 +19,7 @@ type Resolver struct {
 	Controller string
 	Binary     string
 	Version    string
+	Managed    bool
 }
 
 func Resolve(ctx context.Context, c config.Config) (Resolver, error) {
