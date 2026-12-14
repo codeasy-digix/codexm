@@ -19,6 +19,7 @@ import { WebChatOwnership, assignedChatMethods, webMemberMethods, webThreadMetho
 import { bridgeContract, chatIdFromPath, chatTitle, type ChatThread } from "../imports/contracts/web";
 import { emptyChatSettings, parseChatSettingsPatch, type ChatSettings } from "../imports/contracts/chat-settings";
 import { readChatDefaults, saveChatDefaults } from "./chat-defaults";
+import { answerPDF, maxAnswerBytes } from "./answer-pdf";
 
 const origin = new URL(process.env.ROOT_URL || "http://127.0.0.1:4317").origin;
 const state = process.env.CODEXM_WEB_STATE;
@@ -109,11 +110,12 @@ async function bootstrap() {
   for (const method of capabilities.methods) methods.set(method.name, method);
   return capabilities;
 }
-async function body(req: import("node:http").IncomingMessage) {
+async function body(req: import("node:http").IncomingMessage, limit = 4096) {
   let text = "";
+  req.setEncoding("utf8");
   for await (const chunk of req) {
     text += chunk;
-    if (text.length > 4096) throw new Error("request too large");
+    if (text.length > limit) throw new Error("request too large");
   }
   return JSON.parse(text);
 }
@@ -223,7 +225,16 @@ async function body(req: import("node:http").IncomingMessage) {
             throw new LoginError("서버에서 알림 요청을 처리하지 못했습니다.", 503);
           }
         }
-        else if (req.url === "/auth/logout") {
+        else if (req.url === "/auth/answer-pdf") {
+          const data = await body(req, maxAnswerBytes * 2);
+          if (typeof data?.thread !== "string" || typeof data?.text !== "string" ||
+              !(await canAccessThread(session, data.thread))) throw new LoginError("내보낼 채팅을 찾을 수 없습니다.", 404);
+          const pdf = await answerPDF(data.text);
+          if (!(await canAccessThread(session, data.thread))) throw new LoginError("내보낼 채팅을 찾을 수 없습니다.", 404);
+          res.setHeader("Content-Type", "application/pdf");
+          res.setHeader("Content-Disposition", 'attachment; filename="codexm-answer.pdf"');
+          res.end(pdf);
+        } else if (req.url === "/auth/logout") {
           const data = await body(req);
           const admin = auth.principal(session) === webAdmin;
           const browser = auth.logout(session);

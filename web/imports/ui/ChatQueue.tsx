@@ -56,7 +56,7 @@ export function ChatQueue({ thread, allowQueueToggle, draftKey, account, items, 
   const [notice, setNotice] = useState("");
   const inFlight = useRef(false);
   const locked = busy || pending || uncertain;
-  const head = items.find(item => item.state !== "held" && item.state !== "paused");
+  const head = items.find(item => item.blocksFollowing ?? (item.state !== "held" && item.state !== "paused"));
   const next = !head?.continuation && (!head?.state || head.state === "pending") ? head : undefined;
   const waitingCount = items.filter(item => !item.continuation).length;
   const canToggle = allowQueueToggle && (pause ? !!items.length || queueOnlyPaused : items.some(item => item.owned));
@@ -204,7 +204,8 @@ export function ChatQueue({ thread, allowQueueToggle, draftKey, account, items, 
                   onClick={() => void changeQueue(item.id, original, { type: "reassign" })}>선택한 계정으로 변경</button>}
             </div>
             {original !== undefined && canRemove && <div className="queue-actions">
-              {!item.continuation && <button type="button" disabled={locked || !!draft || item.state === "sending"} onClick={() => {
+              {!item.continuation && <button type="button"
+                disabled={locked || !!draft || item.state === "sending" || item.state === "blocked" && !!item.blocksFollowing} onClick={() => {
                 setError("");setNotice("");
                 keep({ kind: "editing", id: item.id, original, text: original });
               }}>수정</button>}

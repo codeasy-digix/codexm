@@ -43,6 +43,7 @@ type webQueuedInput struct {
 
 const webQueueID = "web-"
 const queueOnlyPausePrefix = "queue-only:"
+const earlierNativeQueueUnconfirmed = "기존 대기 입력의 시작 결과를 확인해 주세요."
 
 func queueOnlyPause(operation string) string {
 	return fmt.Sprintf("%s%x", queueOnlyPausePrefix, sha256.Sum256([]byte(operation)))
@@ -422,7 +423,21 @@ func (w *WebChat) pinQueueToAccount(id string, q []webQueuedInput, target *webCo
 }
 
 func nextWebQueuedInput(q []webQueuedInput) int {
-	return slices.IndexFunc(q, func(input webQueuedInput) bool { return input.State != "held" && input.State != "paused" })
+	return slices.IndexFunc(q, webQueuedInput.blocksFollowing)
+}
+
+func (input webQueuedInput) blocksFollowing() bool {
+	switch input.State {
+	case "held", "paused":
+		return false
+	case "blocked":
+		// Only a definite failure can be passed. A handoff continuation
+		// or a native queue submission can still have an unresolved outcome.
+		return input.ResumeFrom != "" || input.Detail == earlierNativeQueueUnconfirmed ||
+			input.Detail == errWebInputUnconfirmed.Error()
+	default:
+		return true
+	}
 }
 
 func (w *WebChat) noteQueueWait(id string, q []webQueuedInput, index int, err error) error {
@@ -514,7 +529,8 @@ func (w *WebChat) advanceOwnedQueue(ctx context.Context, id string) error {
 		return w.dispatchGUIQueue(ctx, target, id, q, index)
 	}
 	if next.Identity != queueLoginKey(target) {
-		return w.noteQueueWait(id, q, index, errors.New("등록한 로그인과 현재 로그인이 다릅니다. 대기 입력을 다시 지정해 주세요."))
+		q[index].State, q[index].Detail = "held", "등록한 로그인과 현재 로그인이 다릅니다. 대기 입력을 다시 지정해 주세요."
+		return w.saveOwnedQueue(id, q)
 	}
 	if err := w.verifyLogin(ctx, target); err != nil {
 		return w.noteQueueWait(id, q, index, err)
@@ -767,8 +783,7 @@ func (w *WebChat) startEarlierNativeInput(ctx context.Context, owner *webInputOw
 	}
 	// Persist the attempt before touching the native queue. A lost result
 	// leaves the native input and the new web input available for inspection.
-	const checking = "기존 대기 입력의 시작 결과를 확인해 주세요."
-	q[index].State, q[index].Detail = "blocked", checking
+	q[index].State, q[index].Detail = "blocked", earlierNativeQueueUnconfirmed
 	if err := w.saveOwnedQueue(id, q); err != nil {
 		return err
 	}
@@ -790,7 +805,8 @@ func (w *WebChat) ownedQueueDisplay(id string) ([]json.RawMessage, error) {
 	for _, input := range q {
 		b, err := json.Marshal(map[string]any{"id": input.ID, "input": cr.TextInput(input.Text), "account": input.Account,
 			"state": input.State, "detail": input.Detail, "skills": input.Skills, "uploads": input.Uploads,
-			"goal": input.Goal, "plan": input.Plan, "gui": input.GUIWriter != nil, "continuation": input.ResumeFrom != "", "owned": true})
+			"goal": input.Goal, "plan": input.Plan, "gui": input.GUIWriter != nil, "continuation": input.ResumeFrom != "",
+			"blocksFollowing": input.blocksFollowing(), "owned": true})
 		if err != nil {
 			return nil, err
 		}
@@ -830,7 +846,7 @@ func (w *WebChat) changeOwnedQueue(ctx context.Context, target *webConnection, m
 			result["updated"] = true
 			return result, w.saveOwnedQueue(p.Thread, q)
 		}
-		if q[index].State == "sending" {
+		if entry.State == "sending" || entry.State == "blocked" && entry.blocksFollowing() {
 			return nil, errWebQueueUncertain
 		}
 		p.Goal, p.Plan = q[index].Goal, q[index].Plan

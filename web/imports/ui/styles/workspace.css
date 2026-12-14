@@ -1,3 +1,27 @@
+.answer-downloads {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.answer-downloads button {
+  min-height: 28px;
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+}
+.answer-downloads button:hover,
+.answer-downloads button:focus-visible {
+  background: var(--hover);
+  border-color: var(--line);
+}
+
 :root {
   --canvas: #fff;
   --commentary-text: #6b6b6b;

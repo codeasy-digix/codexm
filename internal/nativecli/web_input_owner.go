@@ -202,7 +202,7 @@ func (o *webInputOwner) delivery(ctx context.Context, id string) (webDelivery, e
 	switch thread.Status.Type {
 	case "idle":
 		return webDelivery{State: "idle"}, nil
-	case "active":
+	case "active", "systemError":
 	default:
 		return webDelivery{State: "unavailable"}, nil
 	}
@@ -213,10 +213,20 @@ func (o *webInputOwner) delivery(ctx context.Context, id string) (webDelivery, e
 	if err != nil {
 		return webDelivery{}, err
 	}
-	if len(turns) != 1 || turns[0].Status != "inProgress" || turns[0].ID == "" {
+	if len(turns) != 1 || turns[0].ID == "" {
 		return webDelivery{State: "unavailable"}, nil
 	}
-	return webDelivery{State: "ready", TurnID: turns[0].ID}, nil
+	if thread.Status.Type == "systemError" {
+		switch turns[0].Status {
+		case "completed", "failed", "interrupted":
+			// A failed turn can leave the thread in systemError after it
+			// has stopped. The writer can accept a fresh turn on this ID.
+			return webDelivery{State: "idle"}, nil
+		}
+	} else if turns[0].Status == "inProgress" {
+		return webDelivery{State: "ready", TurnID: turns[0].ID}, nil
+	}
+	return webDelivery{State: "unavailable"}, nil
 }
 
 func recentWebTurns(ctx context.Context, client *cr.Client, id string, limit int) ([]cr.Turn, error) {

@@ -87,6 +87,7 @@ export type QueuedInput = {
   state?: "pending" | "sending" | "running" | "blocked" | "held" | "paused";
   detail?: string;
   continuation?: boolean;
+  blocksFollowing?: boolean;
   skills?: ChatSkill[];
   uploads?: import("./uploads").ChatUpload[] | null;
   goal?: boolean;

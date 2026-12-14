@@ -6,6 +6,7 @@ import { call, connectionAvailable } from "../../client/data";
 import { artifactURL, orderTurnItems, type ChatArtifact, type ChatItem, type ChatTurn, type RelayedInput } from "../contracts/web";
 import { FileLink, MediaPreview } from "./ChatFiles";
 import { ChatWorkItem, type WorkItemEntry } from "./ChatWorkItem";
+import { AnswerDownloads } from "./AnswerDownloads";
 
 const markdownComponents: Components = {
   table({ node: _node, ...props }) {
@@ -285,8 +286,8 @@ const MessageMarkdown = memo(function MessageMarkdown(props: { body: string; med
   return props.body.length >= richThreshold ? <RichMessage {...props} /> : <MarkdownBody {...props} />;
 });
 
-export function ChatMessages({thread,turns,account,external,liveTurnId,relayedInputs,hasOlder,pastPage,cwd,files,refs}:{
-  thread:string;turns:ChatTurn[];account:string;external?:boolean;liveTurnId?:string;
+export function ChatMessages({thread,title,turns,account,external,liveTurnId,relayedInputs,hasOlder,pastPage,cwd,files,refs}:{
+  thread:string;title:string;turns:ChatTurn[];account:string;external?:boolean;liveTurnId?:string;
   relayedInputs?:RelayedInput[] | null;hasOlder:boolean;pastPage?:boolean;cwd:string;files:ChatArtifact[];refs:Map<string, string>;
 }) {
   const media = useMemo(() => messageFiles(thread, cwd, files, refs), [thread, cwd, files, refs]);
@@ -313,14 +314,14 @@ export function ChatMessages({thread,turns,account,external,liveTurnId,relayedIn
       after.push(input);
     }
   }
-  return <div className="turns">{turns.map(turn => <MessageTurn key={turn.id} turn={turn} thread={thread}
+  return <div className="turns">{turns.map(turn => <MessageTurn key={turn.id} turn={turn} thread={thread} title={title}
     account={account} external={external} current={turn.id === liveTurnId} media={media} inputs={relayedByTurn.get(turn.id)} />)}
     {after.map(input => <UserMessage key={input.id} text={input.text} />)}</div>;
 }
 
 const emptyInputs: RelayedInput[] = [];
-const MessageTurn = memo(function MessageTurn({ turn, thread, account, external, current, media, inputs = emptyInputs }: {
-  turn: ChatTurn; thread: string; account: string; external?: boolean; current: boolean;
+const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, external, current, media, inputs = emptyInputs }: {
+  turn: ChatTurn; thread: string; title: string; account: string; external?: boolean; current: boolean;
   media: ReturnType<typeof messageFiles>; inputs?: RelayedInput[];
 }) {
     const [firstItem, setFirstItem] = useState<string>();
@@ -386,11 +387,18 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, account, external,
     const savedStart = firstItem ? messages.findIndex(item => item.id === firstItem) : -1;
     const start = savedStart < 0 ? lastStart : Math.min(savedStart, lastStart);
     const end = Math.min(start + limit, messages.length);
+    const answer = turn.status === "completed" && !current && end === messages.length
+      ? native.filter(item => !item.streaming && item.phase !== "commentary" &&
+          (item.type === "agentMessage" || item.type === "exitedReviewMode"))
+        .map(item => typeof item.review === "string" ? item.review : item.text ?? "")
+        .filter(text => text.trim()).join("\n\n")
+      : "";
     return <article className="turn" data-turn-id={turn.id}>
       {start > 0 && <button className="text-button" onClick={() => setFirstItem(messages[Math.max(0, start - limit)].id)}>이 작업의 이전 메시지</button>}
       {messages.slice(start, Math.min(detailsAt, end)).map(render)}
       {detailsAt >= start && (detailsAt < end || end === messages.length) && <TurnDetails thread={thread} turn={turn} account={account} external={external} current={current} />}
       {messages.slice(Math.max(detailsAt, start), end).map(render)}
+      {answer && <AnswerDownloads thread={thread} turn={turn.id} title={title} text={answer} />}
       {end < messages.length && <button className="text-button" onClick={() => setFirstItem(end >= lastStart ? undefined : messages[end].id)}>이 작업의 다음 메시지</button>}
       {turn.error&&<p role="alert" className="inline-error">{turn.error.message}</p>}
     </article>;

@@ -604,6 +604,69 @@ func TestWebOnlyExhaustedAccountHandoffPreservesPendingInput(t *testing.T) {
 	assertFixtureModelLogin(t, f, "FIXTURE_PRESERVED_OLD_INPUT", "beta")
 }
 
+func TestWebQueueContinuesAfterFailedTurnOnSameLogin(t *testing.T) {
+	f := webOnlyFixture(t)
+	failure := make(chan struct{})
+	close(failure)
+	f.mu.Lock()
+	f.quotaFailure, f.quotaAccount = failure, "alpha"
+	f.mu.Unlock()
+	w := NewWebChat(f.ctx, f.c)
+	defer w.Close()
+	call := webTestCall(t, w, f.ctx)
+	created, err := call("web.create", map[string]any{"account": "alpha", "cwd": f.cmd.Dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created["thread"].(map[string]any)["id"].(string)
+	started, err := call("web.send", map[string]any{"thread_id": id, "account": "alpha",
+		"mode": "immediate", "text": "WEB_FIXTURE_QUOTA_429"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := w.connections["alpha"]
+	waitWebNativeTurn(t, f, owner, id, started["turn_id"].(string), "failed")
+	prior, err := owner.client.Read(f.ctx, id, false)
+	if err != nil || prior.Status.Type != "systemError" {
+		t.Fatalf("expected a loaded thread after the runtime error, got %q, %v", prior.Status.Type, err)
+	}
+	f.mu.Lock()
+	f.quotaFailure = nil
+	f.mu.Unlock()
+	key := queueLoginKey(owner)
+	queue := []webQueuedInput{
+		{ID: "web-10000000-0000-4000-8000-000000000081", Account: "alpha", Identity: key, State: "blocked", Detail: "definite failed input", Text: "DO_NOT_REPLAY_THE_FAILED_INPUT"},
+		{ID: "web-10000000-0000-4000-8000-000000000082", Account: "alpha", Identity: key, State: "pending", Text: "NEXT_INPUT_AFTER_SYSTEM_ERROR"},
+	}
+	if err := w.saveOwnedQueue(id, queue); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.advanceOwnedQueue(f.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	assertFixtureModelLogin(t, f, "NEXT_INPUT_AFTER_SYSTEM_ERROR", "alpha")
+	remaining, err := w.readOwnedQueue(id)
+	if err != nil || len(remaining) != 1 || remaining[0].ID != queue[0].ID || remaining[0].State != "blocked" {
+		t.Fatalf("the failed input was lost or replayed: %v", err)
+	}
+}
+
+func TestWebQueueSelectsNextInputWithoutPassingUnknownOutcomes(t *testing.T) {
+	safe := []webQueuedInput{{State: "held"}, {State: "paused"}, {State: "blocked", Detail: "model rejected"}}
+	if index := nextWebQueuedInput(append(safe, webQueuedInput{State: "pending"})); index != len(safe) {
+		t.Fatalf("known blocked input prevented progress: %d", index)
+	}
+	for _, barrier := range []webQueuedInput{
+		{State: "sending"}, {State: "running"}, {State: "blocked", ResumeFrom: "previous-turn"},
+		{State: "blocked", Detail: earlierNativeQueueUnconfirmed},
+		{State: "blocked", Detail: errWebInputUnconfirmed.Error()},
+	} {
+		if index := nextWebQueuedInput([]webQueuedInput{barrier, {State: "pending"}}); index != 0 {
+			t.Fatalf("passed an unsettled queue entry: %+v", barrier)
+		}
+	}
+}
+
 func TestWebOnlyExplicitHandoffFromOfficialSocket(t *testing.T) {
 	for _, mode := range []string{"immediate", "queue"} {
 		t.Run(mode, func(t *testing.T) { checkWebHandoffFromOfficialSocket(t, mode) })

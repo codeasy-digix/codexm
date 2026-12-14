@@ -220,7 +220,7 @@ test("a terminal directory creates an empty chat in the open owner's web catalog
   }
 });
 
-test("an assigned login opens one existing native chat and can work only there", async ({ browser }) => {
+test("an assigned login opens one existing native chat and can work only there", async ({ browser }, testInfo) => {
   const data = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   const { assigned } = JSON.parse(readFileSync(credentials!, "utf8"));
   test.skip(!assigned);
@@ -259,6 +259,30 @@ test("an assigned login opens one existing native chat and can work only there",
     await page.getByRole("textbox", { name: "메시지", exact: true }).fill(task);
     await page.getByRole("button", { name: "즉시 실행", exact: true }).click();
     await expect(page.locator(".user-message").getByText(task, { exact: true })).toBeVisible();
+    const finished = page.locator("article.turn").filter({ hasText: task });
+    const mdButton = finished.getByRole("button", { name: "답변 Markdown 다운로드" });
+    await expect(mdButton).toBeVisible();
+    const md = page.waitForEvent("download");
+    await mdButton.click();
+    const markdown = await md;
+    expect(markdown.suggestedFilename()).toMatch(/\.md$/);
+    const markdownPath = testInfo.outputPath("answer.md");
+    await markdown.saveAs(markdownPath);
+    expect(readFileSync(markdownPath, "utf8").trim()).toBeTruthy();
+    expect(readFileSync(markdownPath, "utf8")).not.toContain(task);
+    const deniedPDF = await page.request.post(url + "/auth/answer-pdf", {
+      headers: { Origin: url! }, data: { thread: data.archived, text: "Not in this assignment" },
+    });
+    expect(deniedPDF.status()).toBe(404);
+    if (process.env.CODEXM_WEB_TEST_PDF === "1") {
+      const pdf = page.waitForEvent("download");
+      await finished.getByRole("button", { name: "답변 PDF 다운로드" }).click();
+      const downloaded = await pdf;
+      expect(downloaded.suggestedFilename()).toMatch(/\.pdf$/);
+      const pdfPath = testInfo.outputPath("answer.pdf");
+      await downloaded.saveAs(pdfPath);
+      expect(readFileSync(pdfPath).subarray(0, 5).toString()).toBe("%PDF-");
+    }
     await page.reload();
     await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", data.catchup);
     await expect(page.locator(".user-message").getByText(task, { exact: true })).toBeVisible();
