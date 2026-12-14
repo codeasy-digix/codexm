@@ -13,6 +13,7 @@ import (
 
 	"github.com/codeasy-digix/codexm/internal/accounts"
 	"github.com/codeasy-digix/codexm/internal/config"
+	cr "github.com/codeasy-digix/codexm/internal/runtime"
 )
 
 func TestWebMemberOfficialPermissions(t *testing.T) {
@@ -122,7 +123,8 @@ func TestWebMemberOfficialPermissions(t *testing.T) {
 	send("MEMBER_REOPENED_TURN")
 }
 
-func TestAssignedProjectUsesPinnedLoginAfterIdleWebHandoff(t *testing.T) {
+func assignedProjectFixture(t *testing.T, policy string) (*guiControlFixture, *WebChat, func(string, any) (map[string]any, error), string, string, string) {
+	t.Helper()
 	f := webOnlyFixture(t)
 	if _, err := accounts.SetNativeDefault(f.c, "alpha"); err != nil {
 		t.Fatal(err)
@@ -138,12 +140,15 @@ func TestAssignedProjectUsesPinnedLoginAfterIdleWebHandoff(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), settings, 0600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(f.c.Runtime.SharedCodexHome, "config.toml"), append([]byte(policy), settings...), 0600); err != nil {
+		t.Fatal(err)
+	}
 	project, err := filepath.EvalSymlinks(f.cmd.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	w := NewWebChat(f.ctx, f.c)
-	defer w.Close()
+	t.Cleanup(w.Close)
 	call := webTestCall(t, w, f.ctx)
 	create := func() string {
 		t.Helper()
@@ -160,6 +165,11 @@ func TestAssignedProjectUsesPinnedLoginAfterIdleWebHandoff(t *testing.T) {
 	if err := config.AtomicWrite(filepath.Join(f.c.StateDir(), "web", "assigned-members", principal+".json"), grant, 0600); err != nil {
 		t.Fatal(err)
 	}
+	return f, w, call, id, unrelated, principal
+}
+
+func TestAssignedProjectUsesPinnedLoginAfterIdleWebHandoff(t *testing.T) {
+	f, w, call, id, unrelated, principal := assignedProjectFixture(t, "sandbox_mode='workspace-write'\n")
 	write := func(id, principal, account, mode, marker string) (map[string]any, error) {
 		return call("web.send", map[string]any{"thread_id": id, "web_principal": principal, "account": account, "mode": mode, "text": marker})
 	}
@@ -179,7 +189,7 @@ func TestAssignedProjectUsesPinnedLoginAfterIdleWebHandoff(t *testing.T) {
 	if _, err := write(unrelated, principal, "default", "immediate", "WRONG_THREAD"); !errors.Is(err, errWebMemberPermissions) {
 		t.Fatal("unassigned thread was not denied", err)
 	}
-	if _, err := write(id, principal, "default", "immediate", "MUST_NOT_STEER_ADMIN_TURN"); !errors.Is(err, errWebAccountBusy) {
+	if _, err := write(id, principal, "default", "immediate", "MUST_NOT_STEER_ADMIN_TURN"); !errors.Is(err, errWebAssignedBusy) {
 		t.Fatal("member could not wait for the admin's active turn", err)
 	}
 	if got, err := write(id, principal, "default", "queue", "PINNED_QUEUED_INPUT"); err != nil ||
@@ -188,6 +198,17 @@ func TestAssignedProjectUsesPinnedLoginAfterIdleWebHandoff(t *testing.T) {
 	}
 	if q, err := w.readOwnedQueue(id); err != nil || len(q) != 1 || q[0].Principal != principal || q[0].State != "pending" {
 		t.Fatal("the member input did not wait durably", err)
+	}
+	if err := w.advanceOwnedQueue(f.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	waitWebNativeTurn(t, f, owner, id, started["turn_id"].(string), "inProgress")
+	q, err := w.readOwnedQueue(id)
+	if err != nil || len(q) != 1 || q[0].Detail != "" {
+		t.Fatal("waiting for the operator must not surface a queue error", q, err)
+	}
+	if err := w.pinQueueToAccount(id, q, owner); err != nil || q[0].State != "pending" || q[0].Account != "beta" {
+		t.Fatal("changing the operator account must not hold a member input", q, err)
 	}
 	f.once.Do(func() { close(f.release) })
 	waitWebNativeTurn(t, f, owner, id, started["turn_id"].(string), "completed")
@@ -223,12 +244,78 @@ func TestAssignedProjectUsesPinnedLoginAfterIdleWebHandoff(t *testing.T) {
 		t.Fatal("member could not directly work in the same conversation", got, err)
 	}
 	assertFixtureModelLogin(t, f, "PINNED_DIRECT_INPUT", "beta")
+	waitWebNativeTurn(t, f, member, id, got["turn_id"].(string), "completed")
+	back, err := write(id, "", "default", "immediate", "ADMIN_RETURN_INPUT")
+	if err != nil || back["thread_id"] != id || back["status"] != "accepted" {
+		t.Fatal("administrator could not return after the assigned member", back, err)
+	}
+	waitWebNativeTurn(t, f, owner, id, back["turn_id"].(string), "completed")
+	assertFixtureModelLogin(t, f, "ADMIN_RETURN_INPUT", "alpha")
 	loaded, err := webLoadedThreads(f.ctx, owner.client)
 	if _, ok := loaded[unrelated]; !ok || err != nil {
 		t.Fatal("handoff changed an unrelated web chat", err)
 	}
 	if accounts.LinkedNativeDefault(f.c) != "alpha" {
 		t.Fatal("the native default was changed by the member")
+	}
+}
+
+func TestAssignedProjectOperatorReclaimsActiveMember(t *testing.T) {
+	f, w, call, id, _, principal := assignedProjectFixture(t, "default_permissions=':read-only'\n")
+	send := func(who, account, mode, text string, switchAccount bool) map[string]any {
+		t.Helper()
+		result, err := call("web.send", map[string]any{"thread_id": id, "web_principal": who, "account": account,
+			"mode": mode, "text": text, "switch_account": switchAccount})
+		if err != nil || result["status"] != "accepted" {
+			t.Fatal(text, result, err)
+		}
+		return result
+	}
+	admin := w.connections["default"]
+	started := send(webPrimaryUser, "default", "immediate", "ADMIN_INITIAL", false)
+	waitWebNativeTurn(t, f, admin, id, started["turn_id"].(string), "completed")
+	active := send(principal, "default", "immediate", "GUI_FIXTURE_ACTIVE_ASSIGNED_MEMBER", false)
+	assertFixtureModelLogin(t, f, "GUI_FIXTURE_ACTIVE_ASSIGNED_MEMBER", "beta")
+	member := w.connections[webMemberSlot+":beta"]
+	send(principal, "default", "queue", "MEMBER_WAITS", false)
+	send(webPrimaryUser, "default", "queue", "ADMIN_WAITS", true)
+	waitWebNativeTurn(t, f, member, id, active["turn_id"].(string), "inProgress")
+	queue, err := w.readOwnedQueue(id)
+	if err != nil || len(queue) != 2 || nextWebQueuedInput(queue) != 1 || queue[0].State != "pending" ||
+		queue[0].Principal != principal || queue[0].Account != "beta" || queue[1].ResumeFrom != "" {
+		t.Fatal("queuing across roles changed the running turn or the pinned member input", queue, err)
+	}
+	// The operator explicitly takes priority, even when selecting the same
+	// Codex account as the restricted writer.
+	back := send(webPrimaryUser, "beta", "immediate", "ADMIN_SAME_LOGIN", false)
+	operator := w.connections["beta"]
+	if back["mode"] != "start" || sameWebLogin(operator, member) {
+		t.Fatal("the administrator reused the restricted writer", back)
+	}
+	waitWebNativeTurn(t, f, operator, id, active["turn_id"].(string), "interrupted")
+	waitWebNativeTurn(t, f, operator, id, back["turn_id"].(string), "inProgress")
+	f.once.Do(func() { close(f.release) })
+	waitWebNativeTurn(t, f, operator, id, back["turn_id"].(string), "completed")
+	if err := w.advanceOwnedQueue(f.ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	assertFixtureModelLogin(t, f, "ADMIN_WAITS", "alpha")
+	if queue, err := w.readOwnedQueue(id); err != nil || len(queue) != 1 || queue[0].Principal != principal ||
+		queue[0].State != "pending" || queue[0].Account != "beta" {
+		t.Fatal("operator priority lost the pinned member input", queue, err)
+	}
+}
+
+func TestSavedMemberProfileRejectionIsNarrow(t *testing.T) {
+	message := "Could not load saved permission profile `" + webMemberProfile + "`: failed"
+	if !savedMemberProfileRejected(&cr.RPCError{Code: -32600, Message: message}) {
+		t.Fatal("did not recognize native member profile error")
+	}
+	for _, err := range []error{errors.New(message), &cr.RPCError{Code: -32603, Message: message},
+		&cr.RPCError{Code: -32600, Message: strings.ReplaceAll(message, webMemberProfile, "other-profile")}} {
+		if savedMemberProfileRejected(err) {
+			t.Fatal("must not retry a different error", err)
+		}
 	}
 }
 

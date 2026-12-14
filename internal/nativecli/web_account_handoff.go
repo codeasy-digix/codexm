@@ -18,11 +18,12 @@ import (
 )
 
 var errWebAccountBusy = errors.New("이 채팅의 현재 작업이 끝나기를 기다리고 있습니다.")
+var errWebAssignedBusy = errors.New("관리자의 현재 작업이 진행 중이어서 입력을 보내지 않았습니다. ‘큐에 추가’를 누르면 작업이 끝난 뒤 실행됩니다.")
 var errWebOtherOwner = errors.New("다른 앱의 채팅 제어 연결을 확인할 수 없습니다. 원래 창에서 이 채팅을 닫거나 보관한 뒤 이어갈 수 있습니다.")
 var errWebWriterStillHeld = errors.New("기존 실행에서 채팅 잠금이 풀리지 않았습니다.")
 
 func sameWebLogin(a, b *webConnection) bool {
-	return a == b || (a.login.Key != "" && a.login.Key == b.login.Key)
+	return a == b || (a.memberRuntime == b.memberRuntime && a.login.Key != "" && a.login.Key == b.login.Key)
 }
 
 func (w *WebChat) interruptWebThread(ctx context.Context, operation string, p webParams) (any, error) {
@@ -198,6 +199,9 @@ func (w *WebChat) sendWebOnly(ctx context.Context, target *webConnection, r Requ
 			direct:    true,
 			objective: goalObjective(p.Text, p.Goal),
 		})
+		if assignedProject(ctx) != nil && errors.Is(err, errWebAccountBusy) {
+			return nil, errWebAssignedBusy
+		}
 		if err != nil {
 			return nil, beforeWebInput(err)
 		}
@@ -346,6 +350,11 @@ func (w *WebChat) acquireWebChat(ctx context.Context, target *webConnection, id 
 		if !request.prepare {
 			return nil, errWebNoActiveTurn
 		}
+		// A queued operator message may wait for a member, but must never
+		// continue a member's interrupted work under operator permissions.
+		if source.web != nil && source.web.memberRuntime && !target.memberRuntime && request.beforeInterrupt != nil {
+			request.interrupt = false
+		}
 		if err := w.verifyWebTransferTarget(ctx, target); err != nil {
 			return nil, err
 		}
@@ -408,8 +417,12 @@ func (w *WebChat) releaseAssignedWebWriter(ctx context.Context, target *webConne
 	if err := w.verifyLogin(ctx, target); err != nil {
 		return err
 	}
-	if err := w.settleWebTurn(ctx, source, id, false, nil); err != nil {
+	delivery, err := source.delivery(ctx, id)
+	if err != nil {
 		return err
+	}
+	if delivery.State != "idle" {
+		return errWebAccountBusy
 	}
 	queue, err := readWebQueue(ctx, source.client, id)
 	if err != nil {

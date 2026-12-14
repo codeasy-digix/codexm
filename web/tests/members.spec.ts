@@ -312,12 +312,27 @@ test("an assigned login opens one existing native chat and can work only there",
     await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", data.catchup);
     await expect(page.locator(".user-message").getByText(task, { exact: true })).toBeVisible();
     await expect(finished.locator(".member-question")).toHaveCSS("--member-color", "#557799");
+    // Both roles use the same synthetic Codex login but separate permission
+    // profiles. An operator must get its own writer back before accepting work.
+    const adminTask = "GUI_FIXTURE_ACTIVE_ASSIGNED_ADMIN_RETURN";
+    await admin.getByRole("textbox", { name: "메시지", exact: true }).fill(adminTask);
+    await admin.getByRole("button", { name: "즉시 실행", exact: true }).click();
+    await expect(admin.locator(".user-message").getByText(adminTask, { exact: true })).toBeVisible();
+    await expect(admin.getByRole("button", { name: "현재 턴 중지" })).toBeVisible();
+    const rejected = await call(page, "web.send", { thread_id: data.catchup, text: "MUST_NOT_STEER_ADMIN", mode: "immediate" });
+    expect(rejected.code).toBe("request_failed");
+    expect(rejected.reason).toContain("현재 작업");
     const queued = "ASSIGNED_MEMBER_COLOR_QUEUE";
     await page.getByRole("textbox", { name: "메시지", exact: true }).fill(queued);
     await page.getByRole("button", { name: "큐에 추가", exact: true }).click();
+    await expect.poll(async () => (await call(page, "web.history", { thread_id: data.catchup })).result?.queue?.length).toBe(1);
+    await expect(admin.getByRole("button", { name: "현재 턴 중지" })).toBeVisible();
+    writeFileSync(join(fixture!, "release-model"), "release isolated operator turn");
     const queuedTurn = admin.locator("article.turn").filter({ hasText: queued });
     await expect(queuedTurn.locator(".member-question").getByText(author, { exact: true })).toBeVisible();
     await expect(queuedTurn.locator(".assistant-message .member-author").last()).toHaveText(author);
     await expect(queuedTurn.locator(".member-question")).toHaveCSS("--member-color", "#557799");
+    await expect(admin.locator(".user-message").getByText(queued, { exact: true })).toHaveCount(1);
+    await expect(admin.locator(".user-message").getByText("MUST_NOT_STEER_ADMIN")).toHaveCount(0);
   } finally { await Promise.all([page.close(), admin.close()]); }
 });

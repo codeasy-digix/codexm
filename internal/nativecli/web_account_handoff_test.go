@@ -652,6 +652,14 @@ func TestWebQueueContinuesAfterFailedTurnOnSameLogin(t *testing.T) {
 }
 
 func TestWebQueueSelectsNextInputWithoutPassingUnknownOutcomes(t *testing.T) {
+	member := webQueuedInput{State: "pending", Principal: "assigned"}
+	operator := webQueuedInput{State: "pending"}
+	if index := nextWebQueuedInput([]webQueuedInput{member, member, operator, operator}); index != 2 {
+		t.Fatalf("lost operator priority or FIFO order: %d", index)
+	}
+	if index := nextWebQueuedInput([]webQueuedInput{member, member, {State: "paused"}}); index != 0 {
+		t.Fatalf("paused input overtook ready assigned work: %d", index)
+	}
 	safe := []webQueuedInput{{State: "held"}, {State: "paused"}, {State: "blocked", Detail: "model rejected"}}
 	if index := nextWebQueuedInput(append(safe, webQueuedInput{State: "pending"})); index != len(safe) {
 		t.Fatalf("known blocked input prevented progress: %d", index)
@@ -663,6 +671,9 @@ func TestWebQueueSelectsNextInputWithoutPassingUnknownOutcomes(t *testing.T) {
 	} {
 		if index := nextWebQueuedInput([]webQueuedInput{barrier, {State: "pending"}}); index != 0 {
 			t.Fatalf("passed an unsettled queue entry: %+v", barrier)
+		}
+		if index := nextWebQueuedInput([]webQueuedInput{member, barrier, operator}); index != 0 {
+			t.Fatalf("operator jumped over an unsettled queue entry: %+v", barrier)
 		}
 	}
 }

@@ -478,7 +478,18 @@ func (w *WebChat) prepare(ctx context.Context, c *webConnection, id string) erro
 		return err
 	}
 	if err := c.client.Call(ctx, "thread/resume", args, &resumed); err != nil {
-		return err
+		// The official server can persist a member-only profile on an
+		// administrator's thread. Only an explicit pre-load rejection is
+		// recoverable here. No turn or user input has been submitted.
+		if !w.webOnly || member != "" || c.memberRuntime || !savedMemberProfileRejected(err) {
+			return err
+		}
+		if err := w.adminResumeArgs(ctx, c, id, args); err != nil {
+			return err
+		}
+		if err := c.client.Call(ctx, "thread/resume", args, &resumed); err != nil {
+			return err
+		}
 	}
 	if !resumed.verified(member) {
 		return errWebMemberPermissions

@@ -307,7 +307,9 @@ func (w *WebChat) enqueueWebInput(ctx context.Context, target *webConnection, r 
 	}
 	result := map[string]any{"thread_id": p.Thread, "mode": "queue", "queued_id": queued.ID, "status": "accepted",
 		"account": queued.Account, "gui": queued.GUIWriter != nil, "handoffError": "", "plan": p.Plan, "queue_paused": paused != ""}
-	if paused != "" {
+	// Assigned inputs are durable even during an operator turn. The normal
+	// dispatcher revalidates the grant and may only take an idle writer.
+	if paused != "" || queued.Principal != "" {
 		return result, nil
 	}
 	if queued.GUIWriter != nil {
@@ -408,6 +410,9 @@ func (w *WebChat) pinQueueToAccount(id string, q []webQueuedInput, target *webCo
 	changed := false
 	for i := range q {
 		entry := &q[i]
+		if entry.Principal != "" {
+			continue // Operator account changes cannot rebind or hold assigned work.
+		}
 		switch {
 		case entry.State == "pending" && (entry.GUIWriter != nil || entry.Identity != key):
 			entry.State, entry.Detail = "held", "다른 계정으로 전환하여 보류했습니다. 큐에서 꺼내 다시 보낼 수 있습니다."
@@ -424,7 +429,24 @@ func (w *WebChat) pinQueueToAccount(id string, q []webQueuedInput, target *webCo
 }
 
 func nextWebQueuedInput(q []webQueuedInput) int {
-	return slices.IndexFunc(q, webQueuedInput.blocksFollowing)
+	// Prefer ready operator work over assigned inputs, FIFO within each
+	// role. Never jump a running continuation or an uncertain submission.
+	first := -1
+	for i, entry := range q {
+		if !entry.blocksFollowing() {
+			continue
+		}
+		if first == -1 {
+			first = i
+		}
+		if entry.State != "pending" || entry.ResumeFrom != "" {
+			break
+		}
+		if entry.Principal == "" {
+			return i
+		}
+	}
+	return first
 }
 
 func (input webQueuedInput) blocksFollowing() bool {
@@ -888,7 +910,7 @@ func (w *WebChat) changeOwnedQueueState(ctx context.Context, target *webConnecti
 		if err != nil {
 			return err
 		}
-		if member != "" || (p.Principal != "" && p.Principal != webPrimaryUser) {
+		if member != "" || entry.Principal != "" || (p.Principal != "" && p.Principal != webPrimaryUser) {
 			return errWebMemberPermissions
 		}
 		if err := w.verifyLogin(ctx, target); err != nil {

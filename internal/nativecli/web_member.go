@@ -6,15 +6,18 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/codeasy-digix/codexm/internal/catalog"
 	"github.com/codeasy-digix/codexm/internal/config"
+	cr "github.com/codeasy-digix/codexm/internal/runtime"
 )
 
 const webMemberProfile = "codexm-web-member"
 const webMemberSlot = ":web-member"
 
 type webMemberPermissions struct {
-	ApprovalPolicy          string
+	ApprovalPolicy          json.RawMessage
 	ActivePermissionProfile *struct{ ID string }
 }
 
@@ -101,8 +104,63 @@ func (w *WebChat) verifyMemberWriter(thread string, owner *webInputOwner) error 
 }
 
 func (p webMemberPermissions) verified(member string) bool {
-	return member == "" || (p.ApprovalPolicy == "never" &&
-		p.ActivePermissionProfile != nil && p.ActivePermissionProfile.ID == webMemberProfile)
+	restricted := p.ActivePermissionProfile != nil && p.ActivePermissionProfile.ID == webMemberProfile
+	if member == "" {
+		return !restricted
+	}
+	return restricted && string(p.ApprovalPolicy) == `"never"`
+}
+
+func savedMemberProfileRejected(err error) bool {
+	var rpc *cr.RPCError
+	return errors.As(err, &rpc) && rpc.Code == -32600 &&
+		strings.Contains(rpc.Message, "Could not load saved permission profile `"+webMemberProfile+"`")
+}
+
+// Resolve the operator's own policy from the selected official server, never
+// from browser parameters, member settings or the previous turn's approvals.
+func (w *WebChat) adminResumeArgs(ctx context.Context, c *webConnection, id string, args map[string]any) error {
+	if c.memberRuntime || assignedProject(ctx) != nil || args["threadId"] != id {
+		return errWebMemberPermissions
+	}
+	home := config.Expand(w.c.Runtime.SharedCodexHome)
+	thread, err := catalog.Lookup(ctx, home, id)
+	if err != nil {
+		return err
+	}
+	var settings struct {
+		Config struct {
+			Profile  string          `json:"default_permissions"`
+			Sandbox  string          `json:"sandbox_mode"`
+			Approval json.RawMessage `json:"approval_policy"`
+		}
+	}
+	if err := c.client.Call(ctx, "config/read", map[string]any{"cwd": thread.Cwd}, &settings); err != nil {
+		return err
+	}
+	policy := settings.Config
+	switch {
+	case policy.Profile == webMemberProfile:
+		return errWebMemberPermissions
+	case policy.Profile != "":
+		args["permissions"] = policy.Profile
+	case policy.Sandbox != "":
+		args["sandbox"] = policy.Sandbox
+	default:
+		// No configured sandbox: never infer write access from the member.
+		args["sandbox"] = "read-only"
+	}
+	args["approvalPolicy"] = "on-request"
+	if len(policy.Approval) != 0 && string(policy.Approval) != "null" {
+		args["approvalPolicy"] = policy.Approval
+	}
+	if err := w.verifyLogin(ctx, c); err != nil {
+		return err
+	}
+	if cr.WriterBusy(home, id) {
+		return errWebAccountBusy
+	}
+	return w.verifyOwner(ctx, c, id, false)
 }
 
 func (w *WebChat) memberThreadArgs(ctx context.Context, c *webConnection, member string, args map[string]any) error {

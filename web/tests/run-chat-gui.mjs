@@ -131,7 +131,8 @@ try {
       if (typeof login?.username !== "string" || typeof login?.password !== "string")
         throw new Error("invalid member credential fixture");
       await run(options.binary, ["--config", manifest.config, "web", "user", "--username", login.username,
-        "--password-stdin", ...(role !== "primary" ? ["--member"] : []), ...(role === "assigned" ? ["--thread", manifest.catchup] : [])], env, source, login.password).done;
+        "--password-stdin", ...(role !== "primary" ? ["--member"] : []),
+        ...(role === "assigned" ? ["--thread", manifest.catchup, "--codex-account", "first-browser-login"] : [])], env, source, login.password).done;
     }
   }
   const port = await freePort();
