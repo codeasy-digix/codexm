@@ -153,6 +153,9 @@ func (w *WebChat) memberThreadArgs(ctx context.Context, c *webConnection, member
 	}
 	args["cwd"], args["permissions"], args["approvalPolicy"] = cwd, webMemberProfile, "never"
 	args["config"] = map[string]any{
+		// The native server also reloads this configuration while resolving
+		// workspace requirements. Keep its default bound to the same profile.
+		"default_permissions":         webMemberProfile,
 		"project_doc_max_bytes":       0,
 		"include_environment_context": false,
 		"web_search":                  "disabled",

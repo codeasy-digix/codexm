@@ -207,6 +207,17 @@ func TestAssignedProjectUsesPinnedLoginAfterIdleWebHandoff(t *testing.T) {
 		}
 	}
 	assertFixtureModelLogin(t, f, "PINNED_QUEUED_INPUT", "beta")
+	member := w.connections[webMemberSlot+":beta"]
+	for until := time.Now().Add(12 * time.Second); ; time.Sleep(60 * time.Millisecond) {
+		thread, _, err := member.client.Recent(f.ctx, id, 3, "")
+		if err == nil && len(thread.Turns) >= 2 && thread.Turns[len(thread.Turns)-1].Status == "completed" &&
+			thread.Status.Type == "idle" {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("the queued member turn did not finish", err)
+		}
+	}
 	got, err := write(id, principal, "default", "immediate", "PINNED_DIRECT_INPUT")
 	if err != nil || got["thread_id"] != id || got["status"] != "accepted" {
 		t.Fatal("member could not directly work in the same conversation", got, err)
