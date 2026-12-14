@@ -79,13 +79,15 @@ test("chat docks retain independent authenticated shells across navigation and c
   expect(await page.evaluate(() => fetch("/auth/terminal-ticket", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ thread: "../untrusted-directory" }) }).then(response => response.status))).toBe(404);
 
-  const streams: Array<{ output: string; authFrame?: string }> = [];
+  const streams: Array<{ output: string; authFrame?: string; rows?: number }> = [];
   page.on("websocket", socket => {
     if (!socket.url().endsWith("/terminal/ws")) return;
     const stream: (typeof streams)[number] = { output: "" };
     streams.push(stream);
     socket.on("framesent", event => {
-      if (JSON.parse(String(event.payload)).type === "auth") stream.authFrame = String(event.payload);
+      const message = JSON.parse(String(event.payload));
+      if (message.type === "auth") stream.authFrame = String(event.payload);
+      if (message.type === "auth" || message.type === "resize") stream.rows = message.rows;
     });
     socket.on("framereceived", event => {
       const message = JSON.parse(String(event.payload));
@@ -118,10 +120,43 @@ test("chat docks retain independent authenticated shells across navigation and c
   const projectPid = await shellPid(projectShell);
   await write("export CODEXM_TERMINAL_CHAT=project; printf 'CODEXM_VISIBLE_%s\\n' PROJECT");
   await expect(dock.locator(".xterm-rows")).toContainText("CODEXM_VISIBLE_PROJECT");
+  const handle = dock.getByRole("separator", { name: "터미널 높이 조절" });
+  const dockHeight = () => dock.evaluate(element => (element as HTMLElement).offsetHeight);
+  const dragHandle = async (pixels: number) => {
+    const grip = (await handle.boundingBox())!;
+    const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + pixels, { steps: 6 });
+    await page.mouse.up();
+  };
+  const shellRows = async (phase: string) => {
+    const tag = new RegExp(`CODEXM_ROWS_${phase}:([1-9]\\d*) [1-9]\\d*`);
+    await write(`printf 'CODEXM_ROWS_%s:%s\\n' ${phase} "$(stty size)"`);
+    await expect.poll(() => projectShell.output).toMatch(tag);
+    return Number(projectShell.output.match(tag)![1]);
+  };
+  const initialHeight = await dockHeight();
+  const initialRows = await shellRows("START");
+  await dragHandle(-132);
+  await expect.poll(dockHeight).toBeGreaterThan(initialHeight + 100);
+  await expect(field).toBeFocused();
+  await expect.poll(() => projectShell.rows ?? 0).toBeGreaterThan(initialRows);
+  expect(await shellRows("EXPANDED")).toBe(projectShell.rows);
+  const expandedRows = projectShell.rows!;
+  await dragHandle(158);
+  await expect.poll(dockHeight).toBeLessThan(initialHeight);
+  await expect.poll(() => projectShell.rows ?? 0).toBeLessThan(expandedRows);
+  expect(await shellRows("SHRUNK")).toBe(projectShell.rows);
+  const projectHeight = await dockHeight();
+  await expect(handle).toHaveAttribute("aria-valuenow", String(projectHeight));
+  expect(streams).toHaveLength(1);
+  expect(alive(projectPid)).toBe(true);
   await page.keyboard.press("Control+j");
   await expect(dock).toBeHidden();
   await page.keyboard.press("Control+j");
   await expect(dock).toBeVisible();
+  await expect.poll(dockHeight).toBe(projectHeight);
   expect(streams).toHaveLength(1);
   expect(alive(projectPid)).toBe(true);
 
@@ -164,6 +199,7 @@ test("chat docks retain independent authenticated shells across navigation and c
   await page.goBack();
   await expect(page).toHaveURL(projectChat);
   await expect(dock.getByRole("status")).toHaveText(cwd);
+  await expect.poll(dockHeight).toBe(projectHeight);
   await expect(dock.locator(".xterm-rows")).toContainText("CODEXM_VISIBLE_PROJECT");
   await write("printf 'CODEXM_CHAT_VALUE:%s\\n' $CODEXM_TERMINAL_CHAT");
   await expect.poll(() => projectShell.output).toContain("CODEXM_CHAT_VALUE:project");

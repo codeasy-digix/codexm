@@ -1,9 +1,15 @@
-import React, { useEffect, useEffectEvent, useRef, useState } from "react";
+import React, { useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 
 export type TerminalLocation = { thread: string; project: string };
+
+function measureDock(dock: HTMLElement) {
+  const { minHeight, maxHeight } = getComputedStyle(dock);
+  const min = Math.ceil(parseFloat(minHeight));
+  return { height: dock.offsetHeight, min, max: Math.max(min, Math.floor(parseFloat(maxHeight))) };
+}
 
 export default function TerminalPanel({ visible, location, onHide, onEnd }: {
   visible: boolean;
@@ -16,6 +22,10 @@ export default function TerminalPanel({ visible, location, onHide, onEnd }: {
   const active = useRef<Terminal | undefined>(undefined);
   const isVisible = useRef(visible);
   isVisible.current = visible;
+  const viewportId = useId();
+  const drag = useRef<(ReturnType<typeof measureDock> & { id: number; y: number }) | null>(null);
+  const [height, setHeight] = useState<number>();
+  const [size, setSize] = useState<ReturnType<typeof measureDock>>();
   const [attempt, setAttempt] = useState(0);
   const [status, setStatus] = useState<"connecting" | "ready" | "closed">("connecting");
   const [cwd, setCwd] = useState("");
@@ -40,6 +50,7 @@ export default function TerminalPanel({ visible, location, onHide, onEnd }: {
     let socket: WebSocket | undefined;
     let ready = false;
     let pendingOutput = 0;
+    let lastSize = { cols: 0, rows: 0 };
     const send = (message: object) => {
       if (socket?.readyState !== WebSocket.OPEN) return;
       if (socket.bufferedAmount >= 256 * 1024) { socket.close(1008); return; }
@@ -48,9 +59,19 @@ export default function TerminalPanel({ visible, location, onHide, onEnd }: {
     const resize = () => {
       if (!element.clientWidth || !element.clientHeight) return;
       fit.fit();
-      if (ready) send({ type: "resize", cols: terminal.cols, rows: terminal.rows });
+      const { cols, rows } = terminal;
+      if (ready && (lastSize.cols !== cols || lastSize.rows !== rows)) {
+        lastSize = { cols, rows };
+        send({ type: "resize", ...lastSize });
+      }
     };
-    const observer = new ResizeObserver(resize);
+    const observer = new ResizeObserver(() => {
+      resize();
+      if (!dock.current?.offsetHeight) return;
+      const measured = measureDock(dock.current);
+      setSize(previous => previous?.height === measured.height && previous.min === measured.min &&
+        previous.max === measured.max ? previous : measured);
+    });
     observer.observe(element);
     const input = terminal.onData(data => {
       if (!ready) return;
@@ -77,7 +98,8 @@ export default function TerminalPanel({ visible, location, onHide, onEnd }: {
       socket = new WebSocket(address);
       socket.onopen = () => {
         resize();
-        send({ type: "auth", ticket: grant.ticket, cols: terminal.cols, rows: terminal.rows });
+        lastSize = { cols: terminal.cols, rows: terminal.rows };
+        send({ type: "auth", ticket: grant.ticket, ...lastSize });
       };
       socket.onmessage = event => {
         if (controller.signal.aborted) return;
@@ -127,7 +149,35 @@ export default function TerminalPanel({ visible, location, onHide, onEnd }: {
     terminal.focus();
   }
 
-  return <section ref={dock} className="terminal-dock" aria-label="터미널" hidden={!visible}>
+  function position(value: number, bounds: { min: number; max: number }) {
+    setHeight(Math.max(bounds.min, Math.min(bounds.max, Math.round(value))));
+  }
+
+  return <section ref={dock} className="terminal-dock" aria-label="터미널" hidden={!visible}
+    style={height === undefined ? undefined : { flexBasis: height }}>
+    <div className="terminal-resize" role="separator" tabIndex={0} aria-label="터미널 높이 조절"
+      aria-orientation="horizontal" aria-controls={viewportId}
+      aria-valuemin={size?.min} aria-valuemax={size?.max} aria-valuenow={size?.height}
+      onPointerDown={event => {
+        if (!dock.current || !event.isPrimary || event.button !== 0) return;
+        event.preventDefault();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        drag.current = { ...measureDock(dock.current), id: event.pointerId, y: event.clientY };
+      }}
+      onPointerMove={event => {
+        const start = drag.current;
+        if (start?.id === event.pointerId) position(start.height + start.y - event.clientY, start);
+      }}
+      onLostPointerCapture={event => {
+        if (drag.current?.id === event.pointerId) drag.current = null;
+      }}
+      onKeyDown={event => {
+        if (!dock.current || !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+        const bounds = measureDock(dock.current);
+        const heights = { ArrowUp: bounds.height + 24, ArrowDown: bounds.height - 24, Home: bounds.min, End: bounds.max };
+        event.preventDefault();
+        position(heights[event.key as keyof typeof heights], bounds);
+      }} />
     <header className="terminal-toolbar">
       <strong>터미널</strong>
       <small title={cwd} role="status">{status === "connecting" ? "연결 중…" : status === "closed" ? "연결 종료" : cwd}</small>
@@ -136,7 +186,7 @@ export default function TerminalPanel({ visible, location, onHide, onEnd }: {
       <button type="button" aria-label="터미널 접기" title="터미널 접기" onClick={onHide}>▾</button>
     </header>
     {error && <p className="terminal-error" role="alert">{error}</p>}
-    <div className="terminal-viewport" ref={container} />
+    <div id={viewportId} className="terminal-viewport" ref={container} />
     <div className="terminal-keys" aria-label="터미널 특수 키">
       {["Esc", "Tab", "←", "↑", "↓", "→", "Ctrl+C"].map(value => <button type="button" key={value}
         disabled={status !== "ready"} onPointerDown={event => event.preventDefault()} onClick={() => key(value)}>{value}</button>)}
