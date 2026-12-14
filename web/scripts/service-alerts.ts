@@ -5,7 +5,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { MongoClient } from "mongodb";
 import { ownerServicePush, privateJSON, savePrivate } from "../server/push.ts";
 import {
-  collectEventAlerts, eventWindowMs, newAlertState, observeHealth, probeService,
+  collectEventAlerts, eventWindowMs, newAlertState, observeHealth, probeService, retryErrorDbRead,
   type AlertState, type ServiceAlert, type StoredError,
 } from "../server/service-alerts.ts";
 
@@ -61,10 +61,21 @@ async function main() {
   const collection = client.db("errors").collection<StoredError>("events");
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => controller.abort());
+  const readEvents = (activeSince: number, now: number) => retryErrorDbRead(() => collection.find({
+    service: { $in: ["paperbook", "llmapi"] }, origin: "server", severity: "error",
+    occurredAt: { $gte: new Date(Math.max(activeSince, now - eventWindowMs)), $lte: new Date(now) },
+    $or: [{ source: sources }, { type: { $in: [
+      "MongoNetworkError", "MongoNetworkTimeoutError", "MongoServerSelectionError",
+      "TypeError", "RangeError", "ReferenceError", "SyntaxError", "AggregateError",
+    ] } }],
+  }, {
+    projection: { _id: 0, service: 1, origin: 1, severity: 1, source: 1, occurredAt: 1, type: 1, code: 1, fingerprint: 1 },
+    maxTimeMS: 3000, signal: controller.signal,
+  }).sort({ occurredAt: -1 }).limit(512).toArray(), controller.signal);
   try {
     if (mode === "check") {
       const devices = activePush(config).deviceCount();
-      await collection.findOne({}, { projection: { _id: 1 }, maxTimeMS: 3000 });
+      await readEvents(0, Date.now());
       const [paperbook, llmapi] = await Promise.all([
         probeService("paperbook", config.paperbookUrl), probeService("llmapi", config.llmapiHealthUrl),
       ]);
@@ -86,25 +97,26 @@ async function main() {
       const [paperbook, llmapi, rows] = await Promise.allSettled([
         probeService("paperbook", config.paperbookUrl),
         probeService("llmapi", config.llmapiHealthUrl),
-        collection.find({
-          service: { $in: ["paperbook", "llmapi"] }, origin: "server", severity: "error",
-          occurredAt: { $gte: new Date(Math.max(state.activeSince, now - eventWindowMs)), $lte: new Date(now) },
-          $or: [{ source: sources }, { type: { $in: [
-            "MongoNetworkError", "MongoNetworkTimeoutError", "MongoServerSelectionError",
-            "TypeError", "RangeError", "ReferenceError", "SyntaxError", "AggregateError",
-          ] } }],
-        }, { projection: { _id: 0, service: 1, origin: 1, severity: 1, source: 1, occurredAt: 1, type: 1, code: 1, fingerprint: 1 }, maxTimeMS: 3000 })
-          .sort({ occurredAt: -1 }).limit(512).toArray(),
+        readEvents(state.activeSince, now),
       ]);
       if (controller.signal.aborted) break;
       const alerts: ServiceAlert[] = [];
+      const databaseWasUnhealthy = !!state.health["errors-db"];
+      const observedAt = Date.now();
       for (const [target, ok] of [
         ["paperbook", paperbook.status === "fulfilled" && paperbook.value],
         ["llmapi", llmapi.status === "fulfilled" && llmapi.value],
         ["errors-db", rows.status === "fulfilled"],
       ] as const) {
-        const alert = observeHealth(state, target, ok);
+        const alert = observeHealth(state, target, ok, observedAt);
         if (alert) alerts.push(alert);
+      }
+      if (rows.status === "rejected" && !databaseWasUnhealthy) {
+        const error = rows.reason;
+        const kind = error instanceof Error && /^Mongo[A-Za-z]+Error$/.test(error.name) ? error.name : "ReadError";
+        console.warn(JSON.stringify({ at: new Date(observedAt), target: "errors-db", state: "read_failed", kind }));
+      } else if (databaseWasUnhealthy && !state.health["errors-db"]) {
+        console.log(JSON.stringify({ at: new Date(observedAt), target: "errors-db", state: "recovered" }));
       }
       if (rows.status === "fulfilled") alerts.push(...collectEventAlerts(rows.value, state, now));
       // Match chat push handling. Reserve before transport to avoid replay after an ambiguous timeout.

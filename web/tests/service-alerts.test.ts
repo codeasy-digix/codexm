@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { collectEventAlerts, newAlertState, observeHealth, probeService, repeatMs, type StoredError } from "../server/service-alerts.ts";
+import { collectEventAlerts, newAlertState, observeHealth, probeService, repeatMs, retryErrorDbRead, type StoredError } from "../server/service-alerts.ts";
 
 const start = Date.UTC(2026, 10, 30);
 function event(source: string, detail: Partial<StoredError> = {}): StoredError {
@@ -60,4 +60,42 @@ test("health checks report the third consecutive failure once per outage", async
   assert.equal(await probeService("llmapi", url, async () => Response.json({ service: "llmapi", ok: true })), true);
   assert.equal(await probeService("paperbook", url, async () => new Response("<title>Paperbook</title>")), true);
   assert.equal(await probeService("paperbook", url, async () => new Response("<title>Fallback</title>")), false);
+});
+
+test("database alerts tolerate a tunnel reconnect and rearm after stable recovery", () => {
+  const state = newAlertState(start);
+  const observe = (ok: boolean, seconds: number) => observeHealth(state, "errors-db", ok, start + seconds * 1000);
+  for (const seconds of [0, 25, 50, 75]) assert.equal(observe(false, seconds), undefined);
+  observe(true, 95);
+  assert.equal(Object.hasOwn(state.health, "errors-db"), false);
+
+  for (const seconds of [100, 125, 150, 219]) assert.equal(observe(false, seconds), undefined);
+  assert.match(observe(false, 220)?.body ?? "", /Paperbook·LLM API 오류 감시/);
+  observe(true, 240);
+  observe(true, 260);
+  assert.equal(observe(false, 280), undefined);
+  assert.equal(state.health["errors-db"]?.notified, true);
+  for (const seconds of [300, 320, 340]) observe(true, seconds);
+  assert.equal(Object.hasOwn(state.health, "errors-db"), false);
+  for (const seconds of [360, 385, 410]) assert.equal(observe(false, seconds), undefined);
+  assert.equal(observe(false, 480)?.title, "공용 오류 DB 조회 장애");
+});
+
+test("database reads retry transient connection failures once and surface other errors", async () => {
+  const signal = new AbortController().signal;
+  const disconnected = Object.assign(new Error("fixture disconnect"), { name: "MongoServerSelectionError" });
+  let reads = 0, waits = 0;
+  const wait = async () => { waits++; };
+  assert.equal(await retryErrorDbRead(async () => {
+    if (++reads === 1) throw disconnected;
+    return "recovered";
+  }, signal, wait), "recovered");
+  assert.deepEqual([reads, waits], [2, 1]);
+  reads = waits = 0;
+  await assert.rejects(retryErrorDbRead(async () => { reads++; throw disconnected; }, signal, wait), disconnected);
+  assert.deepEqual([reads, waits], [2, 1]);
+  reads = waits = 0;
+  const denied = Object.assign(new Error("fixture auth error"), { name: "MongoServerError" });
+  await assert.rejects(retryErrorDbRead(async () => { reads++; throw denied; }, signal, wait), denied);
+  assert.deepEqual([reads, waits], [1, 0]);
 });

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 
 export type Service = "paperbook" | "llmapi";
 export type HealthTarget = Service | "errors-db";
@@ -7,15 +8,18 @@ export type StoredError = {
   type?: string; code?: string; fingerprint?: string;
 };
 export type ServiceAlert = { title: string; body: string; tag?: string };
+type HealthState = { failures: number; notified: boolean; failedSince?: number; recoveryChecks?: number };
 export type AlertState = {
   activeSince: number;
   events: Record<string, { lastEvent: number; lastPush: number }>;
-  health: Partial<Record<HealthTarget, { failures: number; notified: boolean }>>;
+  health: Partial<Record<HealthTarget, HealthState>>;
 };
 
 export const serviceNames = { paperbook: "Paperbook", llmapi: "LLM API", "errors-db": "공용 오류 DB" } as const;
 export const eventWindowMs = 20 * 60_000;
 export const repeatMs = 15 * 60_000;
+const databaseFailureMs = 2 * 60_000;
+const databaseRecoveryChecks = 3;
 const time = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const clientCodes = new Set([
   "unsafe_request", "safety_input_too_large", "context_length_exceeded", "input_too_large",
@@ -86,21 +90,39 @@ export function collectEventAlerts(events: StoredError[], state: AlertState, now
   return alerts;
 }
 
-export function observeHealth(state: AlertState, target: HealthTarget, ok: boolean): ServiceAlert | undefined {
+export function observeHealth(state: AlertState, target: HealthTarget, ok: boolean, now = Date.now()): ServiceAlert | undefined {
+  const database = target === "errors-db";
+  const prior = state.health[target] ?? { failures: 0, notified: false };
   if (ok) {
+    if (database && prior.notified && (prior.recoveryChecks ?? 0) + 1 < databaseRecoveryChecks) {
+      state.health[target] = { ...prior, recoveryChecks: (prior.recoveryChecks ?? 0) + 1 };
+      return;
+    }
     delete state.health[target];
     return;
   }
-  const prior = state.health[target] ?? { failures: 0, notified: false };
   const failures = Math.min(3, prior.failures + 1);
-  state.health[target] = { failures, notified: prior.notified || failures === 3 };
-  if (failures < 3 || prior.notified) return;
-  const database = target === "errors-db";
+  const failedSince = database ? prior.failedSince ?? now : undefined;
+  const alert = failures === 3 && !prior.notified && (failedSince === undefined || now - failedSince >= databaseFailureMs);
+  state.health[target] = { failures, notified: prior.notified || alert, failedSince };
+  if (!alert) return;
   return {
     title: serviceNames[target] + (database ? " 조회 장애" : " 응답 장애"),
-    body: database ? "CodexM의 오류 DB 조회가 3회 연속 실패했습니다." : "운영 URL 상태 점검이 3회 연속 실패했습니다.",
+    body: database ? "공용 오류 DB 접속 실패가 2분 이상 이어져 Paperbook·LLM API 오류 감시가 지연되고 있습니다." : "운영 URL 상태 점검이 3회 연속 실패했습니다.",
     tag: topic(target + "/health"),
   };
+}
+
+export async function retryErrorDbRead<T>(read: () => Promise<T>, signal: AbortSignal,
+  waitForReconnect: (stop: AbortSignal) => Promise<void> = stop => delay(1500, undefined, { signal: stop })): Promise<T> {
+  signal.throwIfAborted();
+  try { return await read(); }
+  catch (error) {
+    if (signal.aborted || !(error instanceof Error) || !mongoTypes.has(error.name)) throw error;
+    await waitForReconnect(signal);
+    signal.throwIfAborted();
+    return read();
+  }
 }
 
 export async function probeService(service: Service, url: string, fetcher: typeof fetch = fetch): Promise<boolean> {
