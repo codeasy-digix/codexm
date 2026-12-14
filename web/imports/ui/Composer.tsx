@@ -52,6 +52,7 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
   modelsLoading, modelsFailed, selection, onCommand, onQueueChanged, onSent, pendingAccountChange, switchAccount, suggestion }: Props) {
   const queueModifier = queueModifierForPlatform(navigator.platform);
   const queueShortcut = queueModifier === "Meta" ? "⌘Enter" : "Ctrl+Enter";
+  const enterInsertsNewline = navigator.platform === "iPhone" || /\biPhone\b/.test(navigator.userAgent);
   const draftKey = admin ? chat.id : principal + "." + chat.id;
   const [draft, setDraft] = useState(() => readPromptDraft(draftKey));
   const draftRef = useRef(draft);
@@ -465,7 +466,7 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
       }} />
       <PromptEditor assigned={assigned} admin={admin} thread={chat.id} account={account} draft={draft} disabled={busy || uncertain}
         onChange={next => { if (!inFlight.current) save(next); }} suggestion={active || relayID ? undefined : suggestion}
-        onCommand={onCommand}
+        onCommand={onCommand} enterInsertsNewline={enterInsertsNewline}
         placeholder={active ? "현재 작업에 개입하거나 다음 요청을 큐에 추가하세요" :
           runToContinue ? "즉시 실행을 누르면 중단한 작업을 이어갑니다" : "Codex에게 요청하세요"}
         onKeyDown={event => {
@@ -476,7 +477,8 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
           }
         }} />
       <div className="composer-bottom">
-        <small>{(enterMode === "relay" ? canRelayHere : canDirect) && (enterMode === "relay" ? "Enter GUI 중계 · " : "Enter 즉시 실행 · ")}{queueShortcut} 큐 · Shift+Enter 줄바꿈</small>
+        <small>{!enterInsertsNewline && (enterMode === "relay" ? canRelayHere : canDirect) &&
+          (enterMode === "relay" ? "Enter GUI 중계 · " : "Enter 즉시 실행 · ")}{queueShortcut} 큐 · {enterInsertsNewline ? "Enter" : "Shift+Enter"} 줄바꿈</small>
         <div className="composer-actions">
           <button type="button" disabled={uploadDisabled} aria-busy={action === "upload"}
             title="최대 5개, 파일당 20 MB" onClick={() => uploadInput.current?.click()}>
@@ -488,12 +490,12 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
             {action === "queue" ? "큐에 추가 중…" : "큐에 추가"}
           </button>
           {admin && <button className={guiOwned && canRelayHere ? "primary" : undefined} aria-busy={action === "relay" || (!!relayID && relayHandoff !== "web")}
-            aria-keyshortcuts={enterMode === "relay" && canRelayHere ? "Enter" : undefined}
+            aria-keyshortcuts={!enterInsertsNewline && enterMode === "relay" && canRelayHere ? "Enter" : undefined}
             onClick={() => chooseDelivery("relay")} disabled={sendDisabled || !!relayID || !canRelay || !plainMessage}>
             {action === "relay" || (relayID && relayHandoff !== "web") ? "중계 중…" : "GUI 중계"}
           </button>}
           <button className={canDirect ? "primary" : undefined} aria-busy={action === "immediate" || action === "resume" || relayHandoff === "web"}
-            aria-keyshortcuts={canDirect && hasInput ? "Enter" : undefined}
+            aria-keyshortcuts={!enterInsertsNewline && canDirect && hasInput ? "Enter" : undefined}
             title={runToContinue ? "중단한 작업 이어가기" : undefined}
             onClick={() => chooseDelivery("immediate")}
             disabled={actionDisabled || (!hasInput && !runToContinue) || !!relayID || !(canDirect || guiOwned && canTransfer)}>

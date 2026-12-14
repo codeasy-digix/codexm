@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { devices, expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createECDH, randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -110,6 +110,43 @@ test("native input spaces and streaming Markdown render before the turn ends", a
   await expect(stop).toBeVisible();
   await stop.click();
   await expect(stop).toHaveCount(0);
+});
+
+test("iPhone Return inserts a line break and the chat runs from the button", async ({ browser }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const context = await browser.newContext(devices["iPhone 15"]);
+  try {
+    const page = await context.newPage();
+    await openFixture(page);
+    await page.getByRole("button", { name: "메뉴 열기", exact: true }).click();
+    await page.getByRole("button", { name: "새 채팅", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("이 머신의 작업 폴더").fill(config.home);
+    await dialog.getByLabel("채팅을 시작할 계정").selectOption("first-browser-login");
+    await dialog.getByRole("button", { name: "채팅 만들기", exact: true }).click();
+    await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
+
+    const editor = page.getByLabel("메시지", { exact: true });
+    const run = page.getByRole("button", { name: "즉시 실행", exact: true });
+    await expect(editor).toHaveAttribute("enterkeyhint", "enter");
+    await editor.fill("/status");
+    await expect(page.getByRole("listbox", { name: "명령과 스킬" }).getByRole("option")).toBeVisible();
+    await editor.press("Enter");
+    await expect(editor).toHaveValue("/status\n");
+    await expect(dialog).toHaveCount(0);
+
+    await editor.fill("아이폰 첫째 줄");
+    await editor.press("Enter");
+    await expect(editor).toHaveValue("아이폰 첫째 줄\n");
+    await page.keyboard.insertText("둘째 줄");
+    const prompt = page.locator(".user-message p").filter({ hasText: "아이폰 첫째 줄" });
+    await expect(prompt).toHaveCount(0);
+    await expect(run).not.toHaveAttribute("aria-keyshortcuts", "Enter");
+    await run.click();
+    await expect.poll(() => prompt.textContent()).toBe("아이폰 첫째 줄\n둘째 줄");
+  } finally {
+    await context.close();
+  }
 });
 
 async function clickNotification(page: Page, path: string) {

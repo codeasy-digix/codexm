@@ -17,7 +17,8 @@ const commands: Entry[] = [
 
 const ownerCommands = new Set(["goal", "plan", "review"]);
 
-export function PromptEditor({ admin, assigned, thread, account, draft, disabled, placeholder, suggestion, onChange, onCommand, onKeyDown }: {
+export function PromptEditor({ admin, assigned, thread, account, draft, disabled, placeholder, suggestion,
+  enterInsertsNewline, onChange, onCommand, onKeyDown }: {
   admin: boolean;
   assigned?: boolean;
   thread: string;
@@ -26,6 +27,7 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
   disabled: boolean;
   placeholder: string;
   suggestion?: string;
+  enterInsertsNewline: boolean;
   onChange: (draft: PromptDraft) => void;
   onCommand: (command: ChatCommand) => void;
   onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -95,6 +97,7 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
 
   function keyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (disabled || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+    if (enterInsertsNewline && event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) return;
     if (range && event.key === "Escape") {
       event.preventDefault();
       setRange(undefined);
@@ -139,7 +142,7 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
       aria-description={predicted ? "Tab을 눌러 Codex의 다음 입력 제안을 작성창에 넣습니다." : undefined}
       aria-autocomplete="list" aria-controls={!disabled && range ? menuID : undefined}
       aria-activedescendant={!disabled && range && entries.length ? `${menuID}-${position}` : undefined}
-      rows={2} enterKeyHint="send" onBlur={() => setRange(undefined)}
+      rows={2} enterKeyHint={enterInsertsNewline ? "enter" : "send"} onBlur={() => setRange(undefined)}
       onCompositionStart={() => { composing.current = true; setRange(undefined); }}
       onCompositionEnd={event => {
         composing.current = false;
