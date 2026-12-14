@@ -59,6 +59,17 @@ func writerProcesses(ctx context.Context, shared, id string) ([]int, error) {
 }
 
 func writerProcessesWithin(ctx context.Context, shared, id string, budget time.Duration) ([]int, error) {
+	return lookupWriterProcesses(ctx, shared, id, budget, 0)
+}
+
+func writerProcessesForPID(ctx context.Context, shared, id string, pid int) ([]int, error) {
+	if pid <= 1 {
+		return nil, errors.New("invalid writer PID")
+	}
+	return lookupWriterProcesses(ctx, shared, id, time.Second, pid)
+}
+
+func lookupWriterProcesses(ctx context.Context, shared, id string, budget time.Duration, onlyPID int) ([]int, error) {
 	if !threadID.MatchString(id) {
 		return nil, errors.New("invalid chat UUID")
 	}
@@ -68,7 +79,13 @@ func writerProcessesWithin(ctx context.Context, shared, id string, budget time.D
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	b, err := exec.CommandContext(ctx, "lsof", "-nP", "-t", "--", file).Output()
+	args := []string{"-nP", "-t"}
+	if onlyPID > 1 {
+		args = append(args, "-a", "-p", strconv.Itoa(onlyPID))
+	}
+	cmd := exec.CommandContext(ctx, "lsof", append(args, "--", file)...)
+	cmd.WaitDelay = 250 * time.Millisecond
+	b, err := cmd.Output()
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("cannot verify writer: %w", ctx.Err())
 	}

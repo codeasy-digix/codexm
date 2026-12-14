@@ -143,17 +143,30 @@ func TestWebOfficialSteerAfterWriterDeadline(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("WRITER_TEST_DIR", dir)
 	t.Setenv("WRITER_TEST_LSOF", real)
-	// Force one lookup past its deadline and the next past the old four
-	// second ceiling, then use the actual writer PID from the real lookup.
+	// A full machine scan can block indefinitely. Only targeted process
+	// checks should be needed for our own live, loaded official writer.
 	script := `#!/bin/sh
-if mkdir "$WRITER_TEST_DIR/first" 2>/dev/null; then exec sleep 30; fi
-if mkdir "$WRITER_TEST_DIR/second" 2>/dev/null; then sleep 4.2; fi
-exec "$WRITER_TEST_LSOF" "$@"
+case " $* " in
+  *" -p "*) exec "$WRITER_TEST_LSOF" "$@" ;;
+esac
+echo probe >>"$WRITER_TEST_DIR/full-scan"
+exec sleep 30
 `
 	if err := os.WriteFile(filepath.Join(dir, "lsof"), []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	owner, err := w.openInputOwnerFor(f.ctx, id, conn.process.PID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := *owner
+	stale.incarnation += "-replaced"
+	err = w.verifyWebSendOwner(f.ctx, &stale, id, false)
+	owner.release()
+	if err == nil {
+		t.Fatal("an old incarnation of the same PID was accepted")
+	}
 	const marker = "SLOW_WRITER_SINGLE_INPUT"
 	args, _ := json.Marshal(map[string]any{"thread_id": id, "account": "alpha", "mode": "immediate", "text": marker})
 	r := Request{Version: 1, Owner: "browser-fixture", Operation: "writer-timeout-fixture", Method: "web.send", Params: args}
@@ -168,8 +181,8 @@ exec "$WRITER_TEST_LSOF" "$@"
 			t.Fatal(string(b), err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, "second")); err != nil {
-		t.Fatal("writer lookup was not retried", err)
+	if _, err := os.Stat(filepath.Join(dir, "full-scan")); !os.IsNotExist(err) {
+		t.Fatal("ordinary web send depended on a full process scan", err)
 	}
 	f.once.Do(func() { close(f.release) })
 	waitWebNativeTurn(t, f, conn, id, turn, "completed")
@@ -189,6 +202,14 @@ exec "$WRITER_TEST_LSOF" "$@"
 	}
 	if count != 1 {
 		t.Fatalf("native transcript contains %d copies of the instruction", count)
+	}
+	next, err := call("web.send", map[string]any{"thread_id": id, "account": "alpha", "mode": "immediate", "text": "WEB_WRITER_NEW_TURN"})
+	if err != nil || next["mode"] != "start" {
+		t.Fatal("could not start the next turn on this writer", next, err)
+	}
+	waitWebNativeTurn(t, f, conn, id, next["turn_id"].(string), "completed")
+	if _, err := os.Stat(filepath.Join(dir, "full-scan")); !os.IsNotExist(err) {
+		t.Fatal("new turn on an open chat depended on a full process scan", err)
 	}
 }
 

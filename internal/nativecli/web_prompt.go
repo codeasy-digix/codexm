@@ -165,7 +165,7 @@ func readGoalForChange(ctx context.Context, client *cr.Client, id, objective str
 // Activating a goal starts execution through the official server. Only inputs
 // that also specify skills or turn settings need an explicit first turn.
 func (w *WebChat) deliverGoal(ctx context.Context, owner *webInputOwner, selected *webConnection, request Request, p webParams) (any, error) {
-	if err := w.verifyInputOwner(ctx, owner, p.Thread, owner.web == selected); err != nil {
+	if err := w.verifyWebSendOwner(ctx, owner, p.Thread, owner.web == selected); err != nil {
 		return nil, beforeWebInput(err)
 	}
 	if err := w.verifyLogin(ctx, owner.web); err != nil {

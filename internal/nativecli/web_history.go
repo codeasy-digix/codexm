@@ -292,7 +292,7 @@ func (w *WebChat) history(ctx context.Context, c *webConnection, p webParams) (a
 		// A slow owner probe must not hide saved messages. Mutations check
 		// the actual writer separately and never use this observation.
 		probe, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-		owners, _ = writerProcesses(probe, home, p.Thread)
+		owners, _ = webWriterPIDs(probe, home, p.Thread)
 		cancel()
 	}
 	read.Thread.External = len(owners) > 0 && (len(owners) != 1 || owners[0] != c.process.PID)

@@ -489,7 +489,8 @@ test("mobile header pickers show inline defaults, wrap long shortcuts, and prese
       await expect(picker.locator(".turn-option-default")).toHaveText("Default");
       await expect(picker.locator('option[value=""]')).toHaveCount(0);
     }
-    expect(await model.locator("option").evaluateAll(options => options.map(item => (item as HTMLOptionElement).value)))
+    // A reload can re-enable the picker while the model list is refreshing.
+    await expect.poll(() => model.locator("option").evaluateAll(options => options.map(item => (item as HTMLOptionElement).value)))
       .toEqual(available.map(item => item.model));
     await page.keyboard.press("Alt+Shift+KeyM");
     await expect(model).toHaveValue(fastModel!.model);

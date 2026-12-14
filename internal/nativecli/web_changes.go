@@ -369,7 +369,7 @@ func (w *WebChat) startWebTurn(ctx context.Context, owner *webInputOwner, select
 		args["collaborationMode"] = mode
 	}
 	// A draft loaded on the selected connection may not have a writer file yet.
-	if err := w.verifyInputOwner(ctx, owner, p.Thread, owner.web == selected); err != nil {
+	if err := w.verifyWebSendOwner(ctx, owner, p.Thread, owner.web == selected); err != nil {
 		return nil, beforeWebInput(err)
 	}
 	if owner.web != nil && w.loginChanged(owner.web) {
@@ -453,7 +453,7 @@ func (w *WebChat) deliverWebInput(ctx context.Context, owner *webInputOwner, c *
 			if p.Turn != "" && delivery.TurnID != p.Turn {
 				return nil, errWebNoActiveTurn
 			}
-			if err := w.verifyInputOwner(ctx, owner, p.Thread, false); err != nil {
+			if err := w.verifyWebSendOwner(ctx, owner, p.Thread, false); err != nil {
 				return nil, beforeWebInput(err)
 			}
 			result, err := steerWebTurn(ctx, owner.client, r, p, delivery.TurnID)

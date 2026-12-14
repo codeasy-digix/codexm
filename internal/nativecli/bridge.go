@@ -43,6 +43,7 @@ type Request struct {
 type operation struct {
 	Fingerprint  string           `json:"fingerprint"`
 	SendThread   string           `json:"send_thread,omitempty"`
+	SendMillis   int64            `json:"send_ms,omitempty"`
 	Done         bool             `json:"done"`
 	Result       json.RawMessage  `json:"result,omitempty"`
 	Error        string           `json:"error,omitempty"`
@@ -250,7 +251,11 @@ func mutate(c config.Config, r Request, call func() (any, error), persistResult 
 	if closeErr != nil {
 		return nil, closeErr
 	}
+	started := time.Now()
 	result, e := call()
+	if op.SendThread != "" {
+		op.SendMillis = time.Since(started).Milliseconds()
+	}
 	op.Done = true
 	if e != nil {
 		op.Error = cr.SafeText(e.Error())

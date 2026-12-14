@@ -34,6 +34,12 @@ var errWebWriterDeadline = errors.New(legacyWriterDeadline)
 var errWebInputWriterNotSent = errors.New("채팅의 실행 연결 확인이 지연돼 입력을 보내지 못했습니다. 작성한 내용은 그대로 있습니다.")
 
 func webWriterPIDs(ctx context.Context, home, id string) ([]int, error) {
+	if threadID.MatchString(id) && ctx.Err() == nil {
+		file := filepath.Join(home, "thread-writer-locks", id+".lock")
+		if pids, ok := nativeWebFilePIDs(ctx, file, false); ok {
+			return pids, nil
+		}
+	}
 	pids, err := writerProcesses(ctx, home, id)
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 		// A full process scan can take longer than the short foreground probe
@@ -234,6 +240,46 @@ func recentWebTurns(ctx context.Context, client *cr.Client, id string, limit int
 	args := map[string]any{"threadId": id, "limit": limit, "sortDirection": "desc", "itemsView": "notLoaded"}
 	err := client.Call(ctx, "thread/turns/list", args, &page)
 	return page.Data, err
+}
+
+// Only a normal send on our existing official stdio connection can use
+// the scoped check. Transfers, interrupts and foreign writers still use
+// the complete writer set. Never use cached sidebar activity as authority.
+func (w *WebChat) verifyWebSendOwner(ctx context.Context, owner *webInputOwner, id string, allowFree bool) error {
+	c := owner.web
+	home := config.Expand(w.c.Runtime.SharedCodexHome)
+	if !w.webOnly || c == nil || c.client != owner.client || c.process.PID != owner.pid ||
+		c.process.Parent != os.Getpid() || owner.pid <= 1 || !threadID.MatchString(id) || !cr.WriterBusy(home, id) {
+		return w.verifyInputOwner(ctx, owner, id, allowFree)
+	}
+	file := filepath.Join(home, "thread-writer-locks", id+".lock")
+	info, err := os.Lstat(file)
+	if err != nil || !info.Mode().IsRegular() {
+		return errWebForeignInput
+	}
+	pids, ok := nativeWebFilePIDs(ctx, file, true)
+	if !ok {
+		pids, err = writerProcessesForPID(ctx, home, id, owner.pid)
+		if err != nil || len(pids) == 0 {
+			// The lock was occupied at entry. A later empty result is not
+			// proof that this is an unpersisted draft.
+			return w.verifyInputOwner(ctx, owner, id, false)
+		}
+	}
+	if len(pids) != 1 || pids[0] != owner.pid {
+		return errWebForeignInput
+	}
+	loaded, err := webLoadedThreads(ctx, c.client)
+	if err != nil {
+		return err
+	}
+	after, statErr := os.Lstat(file)
+	current, processErr := cr.NativeProcessIdentity(owner.pid)
+	if _, found := loaded[id]; !found || statErr != nil || !os.SameFile(info, after) ||
+		processErr != nil || current != owner.incarnation || !cr.WriterBusy(home, id) {
+		return errWebForeignInput
+	}
+	return ctx.Err()
 }
 
 func (w *WebChat) verifyInputOwner(ctx context.Context, owner *webInputOwner, id string, allowFree bool) error {
