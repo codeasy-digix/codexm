@@ -3,6 +3,7 @@ import { Accounts } from "meteor/accounts-base";
 import { Tracker } from "meteor/tracker";
 import { useSyncExternalStore } from "react";
 import type { Data } from "../imports/contracts/types";
+import type { MemberAppearance } from "../imports/contracts/web";
 import { forgetBrowserHistory } from "../imports/ui/browser-history";
 import { currentSubscription, restoreCurrentPushSubscription } from "./push";
 export const queueDraftKeyPrefix = "codexm.queueDraft.";
@@ -44,21 +45,26 @@ const documents = new Map<string, Data>();
     return new Map();
   },
 });
-const historyListeners = new Map<string, () => void>();
+const historyListeners = new Map<string, { changed: () => void; appearance: (patch: Partial<MemberAppearance>) => void }>();
 (Meteor as any).connection.registerStoreClient("codexm_history_watch", {
   update(message: Data) {
-    if (message.msg === "changed") historyListeners.get(message.id)?.();
+    const listener = historyListeners.get(message.id);
+    if (!listener || (message.msg !== "added" && message.msg !== "changed")) return;
+    const { colors, legacy, sequence } = message.fields ?? {};
+    if (colors || legacy) listener.appearance({ colors, legacy });
+    if (message.msg === "changed" && sequence !== undefined) listener.changed();
   },
   saveOriginals() {},
   retrieveOriginals() { return new Map(); },
 });
-export function watchChatHistory(thread: string, changed: () => void) {
-  historyListeners.set(thread, changed);
+export function watchChatHistory(thread: string, changed: () => void, appearance: (patch: Partial<MemberAppearance>) => void) {
+  const listener = { changed, appearance };
+  historyListeners.set(thread, listener);
   const subscription = Meteor.subscribe("codexm.chatChanges", thread, {
-    onStop(error: unknown) { if (error && historyListeners.get(thread) === changed) changed(); },
+    onStop(error: unknown) { if (error && historyListeners.get(thread) === listener) changed(); },
   });
   return () => {
-    if (historyListeners.get(thread) === changed) historyListeners.delete(thread);
+    if (historyListeners.get(thread) === listener) historyListeners.delete(thread);
     subscription.stop();
   };
 }

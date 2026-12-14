@@ -477,7 +477,8 @@ export function App() {
             {chatState.error&&<p role="alert" className="inline-error">{chatState.error}</p>}
             {(!!displayTurns?.length || !!turns.length || !!history?.relayedInputs?.length) && <ChatMessages key={selected.id} thread={selected.id} title={chatTitle(selected)} turns={chatState.past?.page.turns ?? turns} account={account}
               external={history?.thread.externalOwner} liveTurnId={liveTurnId}
-              relayedInputs={history?.relayedInputs} hasOlder={!!olderCursor} pastPage={!!chatState.past} cwd={selected.cwd} files={fileState.files} refs={fileState.refs}/>}
+              relayedInputs={history?.relayedInputs} hasOlder={!!olderCursor} pastPage={!!chatState.past} cwd={selected.cwd} files={fileState.files} refs={fileState.refs}
+              appearance={chatState.appearance} admin={access.admin}/>}
             {history&&!turns.length&&!history.relayedInputs?.length&&<div className="empty-conversation"><h2>{isArchived?"보관된 대화입니다":"표시할 메시지가 없습니다"}</h2><p>{isArchived?"현재 Codex 원본에서 조회되는 메시지가 없습니다.":"요청을 입력하면 이 대화에서 작업을 이어갑니다."}</p></div>}
           </div>:path !== "/" ? <div className="message-inner">
             {(openError || !threadId)

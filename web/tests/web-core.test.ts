@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { composerAction,queueModifierForPlatform,mergeTurns,mergeLiveTurn,orderTurnItems,chatTitle,modelsForPicker,resolveTurnSelection,inheritTurnSelection,type ChatModel,type ChatTurn } from "../imports/contracts/web.ts";
+import { attributedTurnItems,composerAction,queueModifierForPlatform,mergeTurns,mergeLiveTurn,orderTurnItems,chatTitle,modelsForPicker,resolveTurnSelection,inheritTurnSelection,type ChatModel,type ChatTurn } from "../imports/contracts/web.ts";
 import { chatShortcutStorageKey, defaultChatShortcuts, readChatShortcuts, shortcutFromEvent, shortcutLabel } from "../imports/ui/chat-shortcuts.ts";
 
 test("composer distinguishes platform queue shortcuts, intervention, IME and explicit newlines", () => {
@@ -121,4 +121,18 @@ test("steered inputs stay below the reply already on screen, during and after st
   assert.deepEqual(orderTurnItems([user, steered, goal, reply, next, unavailable], inputAfter),
     [user, reply, goal, steered, next, unavailable]);
   assert.deepEqual(orderTurnItems([user, reply, goal, steered, next], inputAfter), [user, reply, goal, steered, next]);
+});
+
+test("only the responsible member colors each question and its replies, through a steer", () => {
+  const author = { id: "member-one", name: "member" };
+  const member = { id: "first", type: "userMessage", memberAuthor: author };
+  const admin = { id: "second", type: "userMessage" };
+  const reply = { id: "reply", type: "agentMessage", text: "Before the steer" };
+  const next = { id: "next", type: "agentMessage", text: "After the steer" };
+  const ordered = orderTurnItems([member, admin, reply, next], { second: { itemId: "reply", at: 1 } });
+  assert.deepEqual(attributedTurnItems(ordered, {}).map(item => item.author), [author, author, undefined, undefined]);
+  assert.deepEqual(attributedTurnItems([admin, { ...next, memberAuthor: author, authorKnown: true }], {}).at(-1)?.author, author);
+  assert.equal(attributedTurnItems([member, { ...next, authorKnown: true }], {}).at(-1)?.author, undefined);
+  assert.deepEqual(attributedTurnItems([admin, next], { second: author }).map(item => item.author), [author, author]);
+  assert.equal(attributedTurnItems([{ ...admin, id: "constructor" }], {})[0].author, undefined);
 });

@@ -332,6 +332,11 @@ func (w *WebChat) Dispatch(ctx context.Context, r Request) (any, error) {
 		}
 		ctx = context.WithValue(ctx, webAssignmentKey{}, grant)
 	}
+	if method.Mutation {
+		if err := w.attributeMemberInput(&r, p, grant); err != nil {
+			return nil, err
+		}
+	}
 	call := func() (any, error) { return w.dispatch(ctx, r, p) }
 	if !method.Mutation {
 		return call()

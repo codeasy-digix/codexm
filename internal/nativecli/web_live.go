@@ -18,11 +18,13 @@ type webActivity struct {
 }
 
 type webLiveItem struct {
-	ID        string `json:"id"`
-	Type      string `json:"type,omitempty"`
-	Phase     string `json:"phase,omitempty"`
-	Text      string `json:"text"`
-	Streaming bool   `json:"streaming"`
+	ID           string           `json:"id"`
+	Type         string           `json:"type,omitempty"`
+	Phase        string           `json:"phase,omitempty"`
+	Text         string           `json:"text"`
+	Streaming    bool             `json:"streaming"`
+	MemberAuthor *webMemberAuthor `json:"memberAuthor,omitempty"`
+	AuthorKnown  bool             `json:"authorKnown,omitempty"`
 }
 
 type webLiveTurn struct {
@@ -52,9 +54,11 @@ type webPrediction struct {
 }
 
 type webLiveEntry struct {
-	activity webActivity
-	turn     webLiveTurn
-	touched  time.Time
+	activity    webActivity
+	turn        webLiveTurn
+	touched     time.Time
+	author      *webMemberAuthor
+	authorKnown bool
 }
 
 const webLiveRetention = 15 * time.Second
@@ -105,6 +109,7 @@ func (c *webConnection) observeLiveEvent(event cr.Message) {
 		}
 		Item struct {
 			ID         string
+			ClientID   string
 			Type       string
 			Text       string
 			Review     string
@@ -123,6 +128,12 @@ func (c *webConnection) observeLiveEvent(event cr.Message) {
 				// Remember which reply was visible when this input arrived.
 				recordWebInputOrder(c.stateDir, p.ThreadID, turn, p.Item.ID, reply)
 			}
+			author := memberMessageAuthor(c.stateDir, p.ThreadID, p.Item.ClientID)
+			c.mu.Lock()
+			if entry := c.live[p.ThreadID]; entry != nil && entry.turn.ID == p.TurnID {
+				entry.author, entry.authorKnown = author, true
+			}
+			c.mu.Unlock()
 		}
 		return
 	}
@@ -175,6 +186,7 @@ func (c *webConnection) observeLiveEvent(event cr.Message) {
 			return
 		}
 		entry.turn = webLiveTurn{ID: p.Turn.ID, Status: "inProgress", Items: []webLiveItem{}}
+		entry.author, entry.authorKnown = nil, false
 		entry.activity.State, entry.activity.TurnID = "running", p.Turn.ID
 	case "turn/completed":
 		if entry.turn.ID != p.Turn.ID || p.Turn.ID == "" {
@@ -201,8 +213,10 @@ func (c *webConnection) observeLiveEvent(event cr.Message) {
 		if p.Item.Type == "exitedReviewMode" {
 			body = p.Item.Review
 		}
-		item := webLiveItem{ID: p.Item.ID, Type: p.Item.Type, Phase: p.Item.Phase, Text: limitLiveText(body), Streaming: event.Method == "item/started"}
+		item := webLiveItem{ID: p.Item.ID, Type: p.Item.Type, Phase: p.Item.Phase, Text: limitLiveText(body), Streaming: event.Method == "item/started",
+			MemberAuthor: entry.author, AuthorKnown: entry.authorKnown}
 		if index >= 0 {
+			item.MemberAuthor, item.AuthorKnown = entry.turn.Items[index].MemberAuthor, entry.turn.Items[index].AuthorKnown
 			entry.turn.Items[index] = item
 		} else if len(entry.turn.Items) < 12 {
 			entry.turn.Items = append(entry.turn.Items, item)

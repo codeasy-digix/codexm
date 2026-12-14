@@ -21,24 +21,25 @@ import (
 // A native queue can be consumed by whichever account loads the chat. Keep
 // web-only submissions private until the intended account can start them.
 type webQueuedInput struct {
-	ID          string           `json:"id"`
-	Text        string           `json:"text"`
-	Account     string           `json:"account"`
-	Principal   string           `json:"principal,omitempty"`
-	Identity    string           `json:"identity"`
-	State       string           `json:"state"`
-	Detail      string           `json:"detail,omitempty"`
-	Skills      []webSkill       `json:"skills,omitempty"`
-	Uploads     []webUpload      `json:"uploads,omitempty"`
-	Goal        bool             `json:"goal,omitempty"`
-	Plan        bool             `json:"plan,omitempty"`
-	Model       string           `json:"model,omitempty"`
-	Effort      string           `json:"effort,omitempty"`
-	ServiceTier string           `json:"serviceTier,omitempty"`
-	ResumeFrom  string           `json:"resumeFrom,omitempty"`
-	ResumedTurn string           `json:"resumedTurn,omitempty"`
-	ResumeGoal  *webGoalRef      `json:"resumeGoal,omitempty"`
-	GUIWriter   *processIdentity `json:"guiWriter,omitempty"`
+	ID              string           `json:"id"`
+	MemberMessageID string           `json:"memberMessageId,omitempty"`
+	Text            string           `json:"text"`
+	Account         string           `json:"account"`
+	Principal       string           `json:"principal,omitempty"`
+	Identity        string           `json:"identity"`
+	State           string           `json:"state"`
+	Detail          string           `json:"detail,omitempty"`
+	Skills          []webSkill       `json:"skills,omitempty"`
+	Uploads         []webUpload      `json:"uploads,omitempty"`
+	Goal            bool             `json:"goal,omitempty"`
+	Plan            bool             `json:"plan,omitempty"`
+	Model           string           `json:"model,omitempty"`
+	Effort          string           `json:"effort,omitempty"`
+	ServiceTier     string           `json:"serviceTier,omitempty"`
+	ResumeFrom      string           `json:"resumeFrom,omitempty"`
+	ResumedTurn     string           `json:"resumedTurn,omitempty"`
+	ResumeGoal      *webGoalRef      `json:"resumeGoal,omitempty"`
+	GUIWriter       *processIdentity `json:"guiWriter,omitempty"`
 }
 
 const webQueueID = "web-"
@@ -291,7 +292,7 @@ func (w *WebChat) enqueueWebInput(ctx context.Context, target *webConnection, r 
 	if len(q) >= 100 {
 		return nil, errors.New("이 채팅의 웹 대기열이 가득 찼습니다.")
 	}
-	queued := webQueuedInput{ID: webQueueID + r.Operation, Text: p.Text, Account: w.queueAccount(target),
+	queued := webQueuedInput{ID: webQueueID + r.Operation, MemberMessageID: r.memberMessageID, Text: p.Text, Account: w.queueAccount(target),
 		Identity: queueLoginKey(target), State: "pending", Skills: p.selectedSkills, Goal: p.Goal, Plan: p.Plan,
 		Model: p.Model, Effort: p.Effort, ServiceTier: p.ServiceTier, Uploads: p.uploads}
 	if grant := assignedProject(ctx); grant != nil {
@@ -706,7 +707,7 @@ func (w *WebChat) startQueuedInput(ctx context.Context, owner *webInputOwner, id
 	if err := w.saveOwnedQueue(id, q); err != nil {
 		return err
 	}
-	r := Request{Operation: strings.TrimPrefix(next.ID, webQueueID)}
+	r := Request{Operation: strings.TrimPrefix(next.ID, webQueueID), memberMessageID: next.MemberMessageID}
 	if p.Goal {
 		_, err = w.deliverGoal(ctx, owner, owner.web, r, p)
 	} else {

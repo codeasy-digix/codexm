@@ -221,10 +221,12 @@ test("a terminal directory creates an empty chat in the open owner's web catalog
 });
 
 test("an assigned login opens one existing native chat and can work only there", async ({ browser }, testInfo) => {
+  test.setTimeout(90_000);
   const data = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
-  const { assigned } = JSON.parse(readFileSync(credentials!, "utf8"));
+  const { assigned, primary } = JSON.parse(readFileSync(credentials!, "utf8"));
   test.skip(!assigned);
   const page = await browser.newPage();
+  const admin = await browser.newPage();
   try {
     await page.goto(url!);
     await page.getByLabel("아이디", { exact: true }).fill(assigned.username);
@@ -260,6 +262,29 @@ test("an assigned login opens one existing native chat and can work only there",
     await page.getByRole("button", { name: "즉시 실행", exact: true }).click();
     await expect(page.locator(".user-message").getByText(task, { exact: true })).toBeVisible();
     const finished = page.locator("article.turn").filter({ hasText: task });
+    const author = `(${assigned.username}계정)`;
+    await expect(finished.locator(".member-question").getByText(author, { exact: true })).toBeVisible();
+    await expect(finished.locator(".assistant-message .member-author").last()).toHaveText(author);
+    await expect(finished.locator(".member-question")).toHaveCSS("--member-color", "#f3a45f");
+    await expect(page.getByRole("button", { name: `${assigned.username} 말풍선 색상 변경` })).toHaveCount(0);
+    const deniedColor = await page.evaluate(({ thread, member }) => new Promise(resolve =>
+      (window as any).Meteor.call("codexm.setMemberColor", thread, member, "#557799",
+        (error: any) => resolve(error?.error))), { thread: data.catchup, member: userId });
+    expect(deniedColor).toBe("forbidden");
+
+    const adminLogin = await admin.request.post(url + "/auth/login", { headers: { Origin: url! }, data: primary });
+    expect(adminLogin.status()).toBe(200);
+    await admin.goto(url + "/chat/" + data.catchup);
+    const adminTurn = admin.locator("article.turn").filter({ hasText: task });
+    const adminQuestion = adminTurn.locator(".member-question");
+    await expect(adminQuestion.getByText(author, { exact: true })).toBeVisible();
+    await expect(adminTurn.locator(".assistant-message .member-author").last()).toHaveText(author);
+    await adminQuestion.getByRole("button", { name: `${assigned.username} 말풍선 색상 변경` }).click();
+    await adminQuestion.getByLabel(`${assigned.username} 말풍선 색상`, { exact: true }).fill("#557799");
+    await adminQuestion.getByRole("button", { name: "저장", exact: true }).click();
+    await expect(adminQuestion).toHaveCSS("--member-color", "#557799");
+    await expect(finished.locator(".member-question")).toHaveCSS("--member-color", "#557799");
+    await expect(finished.locator(".assistant-message.member-message").last()).toHaveCSS("--member-color", "#557799");
     const mdButton = finished.getByRole("button", { name: "답변 Markdown 다운로드" });
     await expect(mdButton).toBeVisible();
     const md = page.waitForEvent("download");
@@ -286,5 +311,13 @@ test("an assigned login opens one existing native chat and can work only there",
     await page.reload();
     await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", data.catchup);
     await expect(page.locator(".user-message").getByText(task, { exact: true })).toBeVisible();
-  } finally { await page.close(); }
+    await expect(finished.locator(".member-question")).toHaveCSS("--member-color", "#557799");
+    const queued = "ASSIGNED_MEMBER_COLOR_QUEUE";
+    await page.getByRole("textbox", { name: "메시지", exact: true }).fill(queued);
+    await page.getByRole("button", { name: "큐에 추가", exact: true }).click();
+    const queuedTurn = admin.locator("article.turn").filter({ hasText: queued });
+    await expect(queuedTurn.locator(".member-question").getByText(author, { exact: true })).toBeVisible();
+    await expect(queuedTurn.locator(".assistant-message .member-author").last()).toHaveText(author);
+    await expect(queuedTurn.locator(".member-question")).toHaveCSS("--member-color", "#557799");
+  } finally { await Promise.all([page.close(), admin.close()]); }
 });

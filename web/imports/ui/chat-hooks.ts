@@ -1,7 +1,7 @@
 import { EJSON } from "meteor/ejson";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, connectionAvailable, method, watchChatHistory } from "../../client/data";
-import { mergeTurns, workingActivity, type ChatActivitySnapshot, type ChatHistory, type ChatHistoryPage, type ChatHistoryUpdate, type Catalog, type CatalogSection, type ChatModel, type ChatThread } from "../contracts/web";
+import { emptyMemberAppearance, mergeTurns, workingActivity, type ChatActivitySnapshot, type ChatHistory, type ChatHistoryPage, type ChatHistoryUpdate, type Catalog, type CatalogSection, type ChatModel, type ChatThread, type MemberAppearance } from "../contracts/web";
 import { forgetBrowserHistory, readBrowserHistory, saveBrowserHistory } from "./browser-history";
 import { fitsHistoryWindow, RecentHistory, transcriptBasis, updateTranscript, type Transcript } from "./recent-history";
 
@@ -145,7 +145,8 @@ type OlderPage = { key: string; page: ChatHistoryPage; cursors: string[] };
 export function useChatHistory(ready: boolean, chat: ChatThread | null, account: string, online: boolean,
   principal: string, historyScope: string) {
   const thread = chat?.id ?? "";
-  const key = ready && thread ? `${principal}:${historyScope}:${thread}:${account}` : "";
+  const appearanceKey = ready && thread ? `${principal}:${historyScope}:${thread}` : "";
+  const key = appearanceKey ? `${appearanceKey}:${account}` : "";
   // Speculative pages cannot evict the conversations and older pages the
   // user has already read. Both stores are scoped to the logged-in web user.
   const cache = useMemo(() => ({ viewed: new RecentHistory(4, 4 * 1024 * 1024), prefetched: new RecentHistory(4, 1024 * 1024) }),
@@ -153,6 +154,7 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
   const scope = useRef(cache);
   scope.current = cache;
   const [current, setCurrent] = useState<{ key: string; history: ChatHistory }>();
+  const [appearance, setAppearance] = useState<{ key: string; value: MemberAppearance }>();
   const [error, setError] = useState("");
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderPage, setOlderPage] = useState<OlderPage>();
@@ -287,9 +289,13 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
     if (!key || !online) return;
     let stop: (() => void) | undefined;
     const changed = () => { if (!document.hidden) invalidate(); };
+    const updateAppearance = ({ colors, legacy }: Partial<MemberAppearance>) => setAppearance(previous => {
+      const saved = previous?.key === appearanceKey ? previous.value : emptyMemberAppearance;
+      return { key: appearanceKey, value: { colors: colors ?? saved.colors, legacy: legacy ?? saved.legacy } };
+    });
     const visible = () => {
       if (document.hidden) { stop?.(); stop = undefined; return; }
-      stop ??= watchChatHistory(thread, changed);
+      stop ??= watchChatHistory(thread, changed, updateAppearance);
       invalidate();
     };
     visible();
@@ -305,7 +311,7 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
     }, 2500);
     document.addEventListener("visibilitychange", visible);
     return () => { stop?.(); clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
-  }, [key, online, thread, refresh, invalidate]);
+  }, [key, appearanceKey, online, thread, refresh, invalidate]);
 
   const showLatestPage = useCallback(() => {
     if (view.current) { view.current.navigation++; view.current.older = false; }
@@ -365,5 +371,7 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
   }
   const warm = key ? cached(thread) : undefined;
   const history = key && current?.key === key ? current.history : warm && chat ? { ...warm, thread: chat, queue: [], pending: [] } : undefined;
-  return { history, error, loading: !!key && !history && !error, loadingOlder, olderRevision, refresh: invalidate, loadOlder: () => browsePage(false), newer: () => browsePage(true), past, showLatestPage, forget, prefetch };
+  return { history, appearance: appearance?.key === appearanceKey ? appearance.value : emptyMemberAppearance,
+    error, loading: !!key && !history && !error, loadingOlder, olderRevision, refresh: invalidate,
+    loadOlder: () => browsePage(false), newer: () => browsePage(true), past, showLatestPage, forget, prefetch };
 }

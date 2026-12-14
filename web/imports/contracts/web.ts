@@ -53,7 +53,13 @@ export const bridgeContract = {
   ],
 };
 
+export type MemberAuthor = { id: string; name: string };
+export type MemberAppearance = { colors: Record<string, string>; legacy: Record<string, MemberAuthor> };
+export const defaultMemberColor = "#f3a45f";
+export const emptyMemberAppearance: MemberAppearance = { colors: {}, legacy: {} };
+
 export type ChatItem = { id: string; type: string; text?: string; phase?: string; artifactIds?: string[];
+  memberAuthor?: MemberAuthor; authorKnown?: boolean;
   content?: Array<{ type: string; text?: string; path?: string; url?: string; artifactId?: string; [key: string]: unknown }>; [key: string]: unknown };
 export type InputPosition = { itemId: string; at: number };
 export type ChatTurn = { id: string; status: string; items: ChatItem[]; itemsView?: string; startedAt?: number; completedAt?: number;
@@ -171,7 +177,8 @@ export type ChatActivity = {
 export type LiveTurn = {
   id: string;
   status: string;
-  items: Array<{ id: string; type?: string; phase?: string; text: string; streaming: boolean }>;
+  items: Array<{ id: string; type?: string; phase?: string; text: string; streaming: boolean;
+    memberAuthor?: MemberAuthor; authorKnown?: boolean }>;
 };
 export type ChatActivitySnapshot = {
   writersKnown: boolean; threads: Record<string, ChatActivity>; turn?: LiveTurn; accountTurn?: boolean;
@@ -222,6 +229,14 @@ export function orderTurnItems(items: ChatItem[], inputAfter: Record<string, Inp
   if (!moved.size) return items;
   for (const group of following.values()) group.sort((a, b) => inputAfter[a.id].at - inputAfter[b.id].at);
   return items.flatMap(item => moved.has(item.id) ? [] : [item, ...(following.get(item.id) ?? [])]);
+}
+
+export function attributedTurnItems(items: ChatItem[], legacy: Record<string, MemberAuthor>) {
+  let author: MemberAuthor | undefined;
+  return items.map(item => {
+    if (item.type === "userMessage") author = item.memberAuthor ?? (Object.hasOwn(legacy, item.id) ? legacy[item.id] : undefined);
+    return { item, author: item.authorKnown ? item.memberAuthor : author };
+  });
 }
 
 export type ChatModel = {

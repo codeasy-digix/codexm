@@ -337,7 +337,7 @@ func (w *WebChat) send(ctx context.Context, c *webConnection, r Request, p webPa
 }
 
 func (w *WebChat) startWebTurn(ctx context.Context, owner *webInputOwner, selected *webConnection, r Request, p webParams) (map[string]any, error) {
-	args := map[string]any{"threadId": p.Thread, "clientUserMessageId": r.Operation, "input": promptInput(p)}
+	args := map[string]any{"threadId": p.Thread, "clientUserMessageId": r.nativeMessageID(), "input": promptInput(p)}
 	if owner.web != nil && sameWebLogin(owner.web, selected) {
 		// Apply speed to this turn only. Default selects standard speed even
 		// when the native thread inherits Fast.
@@ -475,7 +475,7 @@ func steerWebTurn(ctx context.Context, client *cr.Client, r Request, p webParams
 	var reply struct{ TurnID string }
 	// Bind the official RPC to the running turn observed now, independently of
 	// the turn that was visible in the browser when the user began typing.
-	args := map[string]any{"threadId": p.Thread, "expectedTurnId": activeTurn, "clientUserMessageId": r.Operation, "input": promptInput(p)}
+	args := map[string]any{"threadId": p.Thread, "expectedTurnId": activeTurn, "clientUserMessageId": r.nativeMessageID(), "input": promptInput(p)}
 	if err := callWebInput(ctx, client, "turn/steer", args, &reply); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, errWebInputWriterNotSent
@@ -516,7 +516,7 @@ func queueWebInput(ctx context.Context, client *cr.Client, r Request, p webParam
 	var reply struct {
 		Queued struct{ ID string } `json:"queuedSubmission"`
 	}
-	args := map[string]any{"threadId": p.Thread, "clientUserMessageId": r.Operation, "input": promptInput(p)}
+	args := map[string]any{"threadId": p.Thread, "clientUserMessageId": r.nativeMessageID(), "input": promptInput(p)}
 	if err := callWebInput(ctx, client, "thread/queue/add", args, &reply); err != nil {
 		return nil, err
 	}

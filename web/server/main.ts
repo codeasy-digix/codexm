@@ -19,6 +19,8 @@ import { WebChatOwnership, assignedChatMethods, webMemberMethods, webThreadMetho
 import { bridgeContract, chatIdFromPath, chatTitle, type ChatThread } from "../imports/contracts/web";
 import { emptyChatSettings, parseChatSettingsPatch, type ChatSettings } from "../imports/contracts/chat-settings";
 import { readChatDefaults, saveChatDefaults } from "./chat-defaults";
+import { isMemberParticipant, memberColorPattern, memberPrincipalPattern, readLegacyMemberAuthors,
+  readMemberColors, saveMemberColor } from "./member-appearance";
 import { answerPDF, maxAnswerBytes } from "./answer-pdf";
 
 const origin = new URL(process.env.ROOT_URL || "http://127.0.0.1:4317").origin;
@@ -61,6 +63,7 @@ const pushes = (() => {
 const connections = new Map<string, Meteor.Connection>();
 const historyChanges = new EventEmitter().setMaxListeners(0);
 const chatDefaultsChanges = new EventEmitter().setMaxListeners(0);
+const memberColorChanges = new EventEmitter().setMaxListeners(0);
 const methods = new Map<string, { mutation: boolean; model: boolean }>();
 const internalMethods = new Set(["web.completions", "web.historyVersion", "web.historySources", "web.historyPage",
   "web.dispatchQueued", "web.catalogIndex", "web.legacyThreads", "web.artifact", "snapshot"]);
@@ -329,6 +332,26 @@ Meteor.methods({
     catch { throw new Meteor.Error("settings_unavailable", "채팅 설정을 저장하지 못했습니다."); }
     chatDefaultsChanges.emit(principal, values);
   },
+  async "codexm.setMemberColor"(thread: string, member: string, color: string) {
+    const connection = this.connection?.id;
+    const { browser, principal } = identity(connection);
+    if (principal !== webAdmin) throw new Meteor.Error("forbidden");
+    if (typeof thread !== "string" || chatIdFromPath("/chat/" + thread) !== thread ||
+        typeof member !== "string" || !memberPrincipalPattern.test(member) ||
+        typeof color !== "string" || !memberColorPattern.test(color)) throw new Meteor.Error("invalid_input");
+    if (!await ownership.permits(principal, thread)) throw chatNotFound();
+    const current = identity(connection);
+    if (current.browser !== browser || current.principal !== principal) throw chatNotFound();
+    try {
+      if (!isMemberParticipant(state!, thread, member, readLegacyMemberAuthors(state!, thread)))
+        throw chatNotFound();
+      saveMemberColor(state!, member, color);
+    } catch (error) {
+      if (error instanceof Meteor.Error) throw error;
+      throw new Meteor.Error("settings_unavailable", "회원 색상을 저장하지 못했습니다.");
+    }
+    memberColorChanges.emit("changed");
+  },
   async "codexm.cachedHistory"(params: Record<string, unknown>) {
     const { browser, principal } = identity(this.connection?.id);
     if (!params || typeof params !== "object" || Array.isArray(params))
@@ -456,34 +479,54 @@ Meteor.methods({
     }
   },
 });
-// Publish an invalidation, never a transcript. Browsers keep the native page
-// cursor and fetch only the delta through the existing authorized Mongo read.
+// A small invalidation and appearance patch keep the existing history cursor.
 Meteor.publish("codexm.chatChanges", async function (thread: string) {
   const connection = this.connection.id;
   const session = identity(connection);
   if (typeof thread !== "string" || !thread || chatIdFromPath("/chat/" + thread) !== thread) throw chatNotFound();
-  let stopped = false, sequence = 0, lastRevision = "";
-  const notify = (revision?: string) => {
-    if (stopped || revision && revision === lastRevision) return;
+  let stopped = false, sequence = 0, lastRevision = "", lastColors = "";
+  const stillAuthorized = () => {
+    if (stopped) return false;
     try {
       const current = identity(connection);
-      if (current.principal !== session.principal || current.browser !== session.browser ||
-          !ownership.owns(current.principal, thread, auth.assignedThread(current.principal))) {
-        this.error(chatNotFound());
-        return;
-      }
-    } catch { this.error(chatNotFound()); return; }
-    if (revision) lastRevision = revision;
-    this.changed("codexm_history_watch", thread, { sequence: ++sequence });
+      if (current.principal === session.principal && current.browser === session.browser &&
+          ownership.owns(current.principal, thread, auth.assignedThread(current.principal))) return true;
+    } catch { /* The session may have ended. */ }
+    this.error(chatNotFound());
+    return false;
   };
-  this.onStop(() => { stopped = true; historyChanges.off(thread, notify); });
+  let legacy: ReturnType<typeof readLegacyMemberAuthors> = {};
+  const colorPatch = () => {
+    try {
+      const colors = readMemberColors(state!, thread, legacy);
+      const encoded = JSON.stringify(colors);
+      if (encoded === lastColors) return {};
+      lastColors = encoded;
+      return { colors };
+    } catch { return {}; }
+  };
+  const notify = (revision?: string) => {
+    if (revision && revision === lastRevision || !stillAuthorized()) return;
+    if (revision) lastRevision = revision;
+    this.changed("codexm_history_watch", thread, { sequence: ++sequence, ...colorPatch() });
+  };
+  const notifyColors = () => {
+    if (!stillAuthorized()) return;
+    const patch = colorPatch();
+    if (patch.colors) this.changed("codexm_history_watch", thread, patch);
+  };
+  this.onStop(() => {
+    stopped = true;
+    historyChanges.off(thread, notify);
+    memberColorChanges.off("changed", notifyColors);
+  });
   if (!await ownership.permits(session.principal, thread, auth.assignedThread(session.principal))) throw chatNotFound();
-  if (stopped) return;
-  const current = identity(connection);
-  if (current.principal !== session.principal || current.browser !== session.browser ||
-      !ownership.owns(current.principal, thread, auth.assignedThread(current.principal))) throw chatNotFound();
-  this.added("codexm_history_watch", thread, { sequence: 0 });
+  if (!stillAuthorized()) return;
+  try { legacy = readLegacyMemberAuthors(state!, thread); }
+  catch { /* A local import error should not hide the conversation. */ }
+  this.added("codexm_history_watch", thread, { sequence: 0, legacy, ...colorPatch() });
   historyChanges.on(thread, notify);
+  memberColorChanges.on("changed", notifyColors);
   this.ready();
 });
 

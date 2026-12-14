@@ -434,12 +434,15 @@ func webTurnMessages(ctx context.Context, c *webConnection, thread, turn string)
 		for _, entry := range page.Data {
 			var item struct {
 				Type       string
+				ClientID   string
 				Moderation *struct{ Moderated bool }
 			}
 			if err := json.Unmarshal(entry.Item, &item); err != nil {
 				return nil, err
 			}
-			if item.Type == "userMessage" || item.Type == "agentMessage" && (item.Moderation == nil || !item.Moderation.Moderated) ||
+			if item.Type == "userMessage" {
+				messages = append(messages, attributeWebMessage(c.stateDir, thread, item.ClientID, entry.Item))
+			} else if item.Type == "agentMessage" && (item.Moderation == nil || !item.Moderation.Moderated) ||
 				item.Type == "plan" || item.Type == "exitedReviewMode" || item.Type == "contextCompaction" ||
 				webArtifactMessageType(entry.Item, item.Type) {
 				messages = append(messages, entry.Item)

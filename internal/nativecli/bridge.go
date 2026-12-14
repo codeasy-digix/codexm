@@ -35,14 +35,20 @@ type Request struct {
 	Owner     string          `json:"owner"`
 	Operation string          `json:"operation_id"`
 	Params    json.RawMessage `json:"params"`
+
+	memberAuthor    *webMemberAuthor
+	memberThread    string
+	memberMessageID string
 }
 type operation struct {
-	Fingerprint string          `json:"fingerprint"`
-	SendThread  string          `json:"send_thread,omitempty"`
-	Done        bool            `json:"done"`
-	Result      json.RawMessage `json:"result,omitempty"`
-	Error       string          `json:"error,omitempty"`
-	ErrorCode   string          `json:"error_code,omitempty"`
+	Fingerprint  string           `json:"fingerprint"`
+	SendThread   string           `json:"send_thread,omitempty"`
+	Done         bool             `json:"done"`
+	Result       json.RawMessage  `json:"result,omitempty"`
+	Error        string           `json:"error,omitempty"`
+	ErrorCode    string           `json:"error_code,omitempty"`
+	MemberAuthor *webMemberAuthor `json:"member_author,omitempty"`
+	MemberThread string           `json:"member_thread,omitempty"`
 }
 type Params struct {
 	Thread   string `json:"thread_id"`
@@ -197,7 +203,7 @@ func mutate(c config.Config, r Request, call func() (any, error), persistResult 
 	if e := os.MkdirAll(filepath.Dir(file), 0700); e != nil {
 		return nil, e
 	}
-	op := operation{Fingerprint: hex.EncodeToString(finger[:])}
+	op := operation{Fingerprint: hex.EncodeToString(finger[:]), MemberAuthor: r.memberAuthor, MemberThread: r.memberThread}
 	if r.Method == "web.send" {
 		var input struct {
 			Thread string `json:"thread_id"`

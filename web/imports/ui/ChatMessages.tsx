@@ -2,8 +2,9 @@ import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import type { Link, Parent, Root, RootContent, Text } from "mdast";
 import remarkGfm from "remark-gfm";
-import { call, connectionAvailable } from "../../client/data";
-import { artifactURL, orderTurnItems, type ChatArtifact, type ChatItem, type ChatTurn, type RelayedInput } from "../contracts/web";
+import { call, connectionAvailable, method } from "../../client/data";
+import { artifactURL, attributedTurnItems, defaultMemberColor, orderTurnItems, type ChatArtifact,
+  type ChatItem, type ChatTurn, type MemberAppearance, type MemberAuthor, type RelayedInput } from "../contracts/web";
 import { FileLink, MediaPreview } from "./ChatFiles";
 import { ChatWorkItem, type WorkItemEntry } from "./ChatWorkItem";
 import { AnswerDownloads } from "./AnswerDownloads";
@@ -112,8 +113,53 @@ function TurnDetails({ thread, turn, account, external, current }: {
   </details>;
 }
 
-function UserMessage({ text }: { text: string }) {
-  return <div className="user-message"><span className="sr-only">나</span><p>{text}</p></div>;
+type MemberLabel = { author: MemberAuthor; color: string; thread: string; admin: boolean };
+
+function memberStyle(member?: MemberLabel): React.CSSProperties | undefined {
+  return member ? { "--member-color": member.color } as React.CSSProperties : undefined;
+}
+
+function MemberBadge({ author, color, thread, admin }: MemberLabel) {
+  const [draft, setDraft] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const label = `${author.name} 말풍선 색상`;
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    if (!draft || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      await method("codexm.setMemberColor", [thread, author.id, draft]);
+      setDraft(undefined);
+    } catch {
+      setError("색상을 저장하지 못했습니다.");
+    } finally { setSaving(false); }
+  }
+  return <div className="member-message-footer">
+    <small className="member-author">({author.name}계정)</small>
+    {admin && <>
+      <button type="button" className="member-color-button" aria-label={`${label} 변경`}
+        aria-expanded={draft !== undefined} title={`${label} 변경`} disabled={saving}
+        onClick={() => { setDraft(draft === undefined ? color : undefined); setError(""); }} />
+      {draft !== undefined && <form className="member-color-editor" onSubmit={save}>
+        <input aria-label={label} type="color" value={draft} disabled={saving} onChange={e => setDraft(e.currentTarget.value)} />
+        <button type="submit" disabled={saving}>저장</button>
+        {error && <small role="alert">{error}</small>}
+      </form>}
+    </>}
+  </div>;
+}
+
+function UserMessage({ text, attachments, member }: { text: string; attachments?: React.ReactNode[]; member?: MemberLabel }) {
+  const content = <>{(text || !attachments?.length) && <p>{text}</p>}{attachments}</>;
+  return <div className={`user-message${attachments?.length && !member ? " attached-message" : ""}`}>
+    <span className="sr-only">{member ? "사용자 질문" : "나"}</span>
+    {member ? <div className="member-message member-question" style={memberStyle(member)}>
+      {content}
+      <MemberBadge {...member} />
+    </div> : content}
+  </div>;
 }
 
 function messageFiles(thread: string, cwd: string, files: ChatArtifact[], refs: Map<string, string>) {
@@ -286,9 +332,10 @@ const MessageMarkdown = memo(function MessageMarkdown(props: { body: string; med
   return props.body.length >= richThreshold ? <RichMessage {...props} /> : <MarkdownBody {...props} />;
 });
 
-export function ChatMessages({thread,title,turns,account,external,liveTurnId,relayedInputs,hasOlder,pastPage,cwd,files,refs}:{
+export function ChatMessages({thread,title,turns,account,external,liveTurnId,relayedInputs,hasOlder,pastPage,cwd,files,refs,appearance,admin}:{
   thread:string;title:string;turns:ChatTurn[];account:string;external?:boolean;liveTurnId?:string;
   relayedInputs?:RelayedInput[] | null;hasOlder:boolean;pastPage?:boolean;cwd:string;files:ChatArtifact[];refs:Map<string, string>;
+  appearance: MemberAppearance; admin: boolean;
 }) {
   const media = useMemo(() => messageFiles(thread, cwd, files, refs), [thread, cwd, files, refs]);
   const relayedByTurn = new Map<string, RelayedInput[]>();
@@ -315,14 +362,16 @@ export function ChatMessages({thread,title,turns,account,external,liveTurnId,rel
     }
   }
   return <div className="turns">{turns.map(turn => <MessageTurn key={turn.id} turn={turn} thread={thread} title={title}
-    account={account} external={external} current={turn.id === liveTurnId} media={media} inputs={relayedByTurn.get(turn.id)} />)}
+    account={account} external={external} current={turn.id === liveTurnId} media={media} inputs={relayedByTurn.get(turn.id)}
+    appearance={appearance} admin={admin} />)}
     {after.map(input => <UserMessage key={input.id} text={input.text} />)}</div>;
 }
 
 const emptyInputs: RelayedInput[] = [];
-const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, external, current, media, inputs = emptyInputs }: {
+const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, external, current, media, inputs = emptyInputs, appearance, admin }: {
   turn: ChatTurn; thread: string; title: string; account: string; external?: boolean; current: boolean;
   media: ReturnType<typeof messageFiles>; inputs?: RelayedInput[];
+  appearance: MemberAppearance; admin: boolean;
 }) {
     const [firstItem, setFirstItem] = useState<string>();
     const native = turn.items.filter(item => item.type === "userMessage" || item.type === "fileOutput" || item.type === "contextCompaction" ||
@@ -340,7 +389,9 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, ex
     const firstResult = messages.findIndex(item => item.type !== "userMessage" && item.phase !== "commentary");
     const detailsAt = firstResult < 0 ? messages.length : firstResult;
     const linked = new Set(Object.values(turn.fileRefs ?? {}));
-    const render = (item: ChatItem) => {
+    const attributed = attributedTurnItems(messages, appearance.legacy);
+    const render = ({ item, author }: typeof attributed[number]) => {
+      const member = author && { author, color: appearance.colors[author.id] ?? defaultMemberColor, thread, admin };
       if (item.type === "userMessage") {
         const attachments = new Map<number, React.ReactNode>();
         for (const [index, part] of (item.content ?? []).entries()) {
@@ -354,12 +405,7 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, ex
         }
         const content = attachments.size ? item.content?.filter((_part, i) => !attachments.has(i)) : item.content;
         const text = displayNativeInput(inputText(content));
-        if (!attachments.size) return <UserMessage key={item.id} text={text} />;
-        return <div key={item.id} className="user-message attached-message">
-          <span className="sr-only">나</span>
-          {text && <p>{text}</p>}
-          {[...attachments.values()]}
-        </div>;
+        return <UserMessage key={item.id} text={text} attachments={attachments.size ? [...attachments.values()] : undefined} member={member} />;
       }
       if (item.type === "contextCompaction") {
         return <p className="assistant-message muted" key={item.id}>{turn.status === "completed" ? "컨텍스트를 압축했습니다." :
@@ -369,17 +415,20 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, ex
         const ids = item.artifactIds ?? [];
         const output = ids.filter(id => !linked.has(id)).flatMap(id => media.byID.get(id) ?? []);
         if (ids.length && !output.length && ids.every(id => linked.has(id))) return null;
-        return <div className="assistant-message file-output" key={item.id}>{output.length
+        return <div className={`assistant-message file-output${member ? " member-message" : ""}`} style={memberStyle(member)} key={item.id}>{output.length
           ? output.map(file => <FileLink key={file.id} thread={thread} file={file} preview />)
-          : <small className="muted">첨부 파일 · 원본을 확인할 수 없습니다.</small>}</div>;
+          : <small className="muted">첨부 파일 · 원본을 확인할 수 없습니다.</small>}
+          {member && <MemberBadge {...member} />}
+        </div>;
       }
       const label = item.type === "plan" ? "계획" : item.type === "exitedReviewMode" ? "리뷰 결과" : "";
       const body = typeof item.review === "string" ? item.review : item.text || "";
       if (!body) return null;
-      const classes = `assistant-message markdown${item.streaming ? " live-message" : ""}${item.phase === "commentary" ? " commentary-message" : ""}`;
-      return <div className={classes} key={item.id}>
+      const classes = `assistant-message markdown${item.streaming ? " live-message" : ""}${item.phase === "commentary" ? " commentary-message" : ""}${member ? " member-message" : ""}`;
+      return <div className={classes} style={memberStyle(member)} key={item.id}>
         {label && <strong className="chat-command-result">{label}</strong>}
         <MessageMarkdown body={body} media={media} />
+        {member && <MemberBadge {...member} />}
       </div>;
     };
     const limit = 24;
@@ -395,9 +444,9 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, ex
       : "";
     return <article className="turn" data-turn-id={turn.id}>
       {start > 0 && <button className="text-button" onClick={() => setFirstItem(messages[Math.max(0, start - limit)].id)}>이 작업의 이전 메시지</button>}
-      {messages.slice(start, Math.min(detailsAt, end)).map(render)}
+      {attributed.slice(start, Math.min(detailsAt, end)).map(render)}
       {detailsAt >= start && (detailsAt < end || end === messages.length) && <TurnDetails thread={thread} turn={turn} account={account} external={external} current={current} />}
-      {messages.slice(Math.max(detailsAt, start), end).map(render)}
+      {attributed.slice(Math.max(detailsAt, start), end).map(render)}
       {answer && <AnswerDownloads thread={thread} turn={turn.id} title={title} text={answer} />}
       {end < messages.length && <button className="text-button" onClick={() => setFirstItem(end >= lastStart ? undefined : messages[end].id)}>이 작업의 다음 메시지</button>}
       {turn.error&&<p role="alert" className="inline-error">{turn.error.message}</p>}

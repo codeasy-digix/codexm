@@ -143,6 +143,31 @@ button:hover { background: var(--hover); }
   box-shadow: 0 3px 12px #0002;
 }
 .user-message p { background: var(--message-bg); border: 1px solid var(--message-line); border-radius: 16px 16px 5px 16px; }
+.member-message {
+  background: color-mix(in srgb, var(--member-color) 22%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--member-color) 36%, var(--line));
+  border-radius: 14px;
+  padding: 10px 14px;
+}
+.member-question { max-width: 90%; min-width: 0; border-end-end-radius: 5px; }
+.user-message .member-question p { max-width: 100%; background: transparent; border: 0; padding: 0; }
+.member-message-footer {
+  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap;
+  gap: 5px; margin-top: 5px; color: var(--muted); overflow-wrap: anywhere;
+}
+.member-author { font-size: 11px; line-height: 1.4; }
+.member-color-button {
+  display: inline-grid; place-items: center; width: 26px; height: 26px;
+  padding: 0; border: 0; border-radius: 50%; background: transparent;
+}
+.member-color-button::before {
+  content: ""; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--member-color); border: 1px solid color-mix(in srgb, var(--member-color) 65%, currentColor);
+}
+.member-color-button:hover { background: var(--hover); }
+.member-color-editor { display: flex; align-items: center; gap: 5px; }
+.member-color-editor input { width: 31px; height: 29px; padding: 2px; background: var(--panel); }
+.member-color-editor button { font-size: 11px; padding: 4px 7px; }
 .connection-banner { flex-shrink: 0; background: var(--surface); color: var(--muted); border-bottom: 1px solid var(--line); }
 .connection-banner button { font-size: inherit; }
 .chat-files { padding: 0; margin: 0 0 18px; list-style: none; }
