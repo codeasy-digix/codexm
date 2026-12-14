@@ -19,7 +19,7 @@ const sessionLifetime = 90 * day;
 export const webAdmin = "owner";
 const memberID = /^[0-9a-f]{64}$/;
 const usernamePattern = /^[A-Za-z0-9_.@-]{1,64}$/;
-type Login = { username: string; algorithm: string; iterations: number; salt: string; hash: string; thread?: string; workspace?: string };
+type Login = { username: string; algorithm: string; iterations: number; salt: string; hash: string; thread?: string; workspace?: string; codex_account?: string };
 type Session = { owner: string; expires: number; credential?: string; principal?: string };
 export class LoginError extends Error {
   constructor(message: string, readonly status = 401) { super(message); }
@@ -90,6 +90,9 @@ export class LocalAuth {
         typeof row.workspace !== "string" || !row.workspace.startsWith("/"))
         throw new Error("invalid assigned thread configuration");
     }
+    if (row.codex_account !== undefined &&
+        (!assigned || typeof row.codex_account !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(row.codex_account) || row.codex_account === "default"))
+      throw new Error("invalid assigned Codex account configuration");
     return row;
   }
   passwordEnabled() { return !!this.loginRecord(); }

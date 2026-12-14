@@ -115,15 +115,15 @@ func (w *WebChat) memberThreadArgs(ctx context.Context, c *webConnection, member
 	cwd := filepath.Join(w.c.StateDir(), "web", "member-work", member)
 	grant := assignedProject(ctx)
 	if grant != nil {
-		if member != grant.principal || args["threadId"] != grant.Thread {
+		if member != grant.principal || args["threadId"] != grant.Thread || c.account != grant.executionAccount() {
 			return errWebMemberPermissions
 		}
 		cwd = grant.Workspace
 	} else if err := os.MkdirAll(cwd, 0700); err != nil {
 		return err
 	}
-	// Thread-level overrides keep the web member on the official runtime and
-	// default login without inheriting owner-side tools, hooks or instructions.
+	// Thread-level overrides keep the official member runtime from inheriting
+	// the owner's tools, hooks or instructions.
 	var settings struct {
 		Config struct {
 			MCP map[string]json.RawMessage `json:"mcp_servers"`

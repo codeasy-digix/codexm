@@ -383,8 +383,8 @@ Meteor.methods({
       if (webThreadMethods.has(method) && !(method === "web.activity" && !params.thread_id) &&
           !await ownership.permits(principal, params.thread_id, assigned)) throw chatNotFound();
       owner(this.connection?.id);
-      // Only the authenticated session can supply a web principal. Member
-      // chats use the shared default login in their restricted workspace.
+      // Only the authenticated session can supply a web principal. The
+      // bridge resolves any assigned runtime account from the operator grant.
       params = { ...params, web_principal: principal };
       if (!admin) {
         if (method === "web.skills") return [];

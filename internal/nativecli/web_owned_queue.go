@@ -230,7 +230,7 @@ func queueLoginKey(c *webConnection) string {
 
 func (w *WebChat) queueAccount(target *webConnection) string {
 	if target.memberRuntime {
-		return "default"
+		return target.account
 	}
 	if target.account == "default" && target.login.Key != "" {
 		if linked := accounts.LinkedNativeDefault(w.c); linked != "" &&
@@ -503,7 +503,7 @@ func (w *WebChat) advanceOwnedQueue(ctx context.Context, id string) error {
 			return w.noteQueueWait(id, q, index, errWebMemberPermissions)
 		}
 		ctx = context.WithValue(ctx, webAssignmentKey{}, grant)
-		member, account = grant.principal, "default"
+		member, account = grant.principal, grant.executionAccount()
 	}
 	target, err := w.chatConnection(ctx, account, member != "")
 	if err != nil {

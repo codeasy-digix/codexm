@@ -27,6 +27,7 @@ type loginRecord struct {
 	Hash       string `json:"hash"`
 	Thread     string `json:"thread,omitempty"`
 	Workspace  string `json:"workspace,omitempty"`
+	Account    string `json:"codex_account,omitempty"`
 }
 
 var webUsername = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
@@ -41,27 +42,37 @@ func memberLoginPath(state, username string) string {
 }
 
 func saveWebLogin(state, username, password string, member bool) error {
-	return saveScopedLogin(state, username, password, member, "", "")
+	return saveScopedLogin(state, username, password, member, "", "", "")
 }
 
-func saveScopedLogin(state, username, password string, member bool, thread, workspace string) error {
+func lockWebLogin(state string) (*os.File, error) {
+	if err := os.MkdirAll(state, 0700); err != nil {
+		return nil, err
+	}
+	fd, err := syscall.Open(filepath.Join(state, "login.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
+	if err != nil {
+		return nil, err
+	}
+	file := os.NewFile(uintptr(fd), "web login lock")
+	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
+		file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+func saveScopedLogin(state, username, password string, member bool, thread, workspace, account string) error {
 	if !webUsername.MatchString(username) {
 		return errors.New("username must contain 1–64 letters, numbers, or _.@-")
 	}
 	if len(password) < 8 || len(password) > 1024 || strings.ContainsAny(password, "\r\n\x00") {
 		return errors.New("password must contain 8–1024 bytes without newlines")
 	}
-	if err := os.MkdirAll(state, 0700); err != nil {
-		return err
-	}
-	fd, err := syscall.Open(filepath.Join(state, "login.lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
+	lock, err := lockWebLogin(state)
 	if err != nil {
 		return err
 	}
-	defer syscall.Close(fd)
-	if err := syscall.Flock(fd, syscall.LOCK_EX); err != nil {
-		return err
-	}
+	defer lock.Close()
 	path := filepath.Join(state, "login.json")
 	memberPath := memberLoginPath(state, username)
 	if member {
@@ -101,29 +112,64 @@ func saveScopedLogin(state, username, password string, member bool, thread, work
 		return err
 	}
 	// A password reset must not turn an assigned account into an ordinary member.
-	if member && thread == "" {
-		var previous loginRecord
-		raw, readErr := os.ReadFile(path)
-		if readErr == nil {
-			if err := json.Unmarshal(raw, &previous); err != nil {
-				return err
-			}
-			if path == assignedPath && (previous.Thread == "" || previous.Workspace == "") {
-				return errors.New("invalid assigned login record")
-			}
+	if member && assignedErr == nil {
+		previous, err := readAssignedLogin(path, username)
+		if err != nil {
+			return err
+		}
+		if thread == "" {
 			thread, workspace = previous.Thread, previous.Workspace
-		} else if !os.IsNotExist(readErr) {
-			return readErr
+		}
+		if account == "" {
+			account = previous.Account
 		}
 	}
-	b, err := json.Marshal(loginRecord{username, "pbkdf2-sha256", 600000, hex.EncodeToString(salt), hex.EncodeToString(hash), thread, workspace})
+	return writeLogin(path, loginRecord{Username: username, Algorithm: "pbkdf2-sha256", Iterations: 600000,
+		Salt: hex.EncodeToString(salt), Hash: hex.EncodeToString(hash), Thread: thread, Workspace: workspace, Account: account})
+}
+
+func readAssignedLogin(path, username string) (loginRecord, error) {
+	var row loginRecord
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() > 4096 {
+		return row, errors.New("an existing private assigned member is required")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(raw, &row) != nil || !strings.EqualFold(row.Username, username) ||
+		row.Thread == "" || !filepath.IsAbs(row.Workspace) || row.Algorithm != "pbkdf2-sha256" ||
+		row.Iterations != 600000 || len(row.Salt) != 64 || len(row.Hash) != 64 {
+		return row, errors.New("invalid assigned login record")
+	}
+	return row, nil
+}
+
+func writeLogin(path string, row loginRecord) error {
+	b, err := json.Marshal(row)
 	if err != nil {
 		return err
 	}
 	return config.AtomicWrite(path, b, 0600)
 }
 
-func configureLogin(state, username string, stdin, member bool, thread, workspace string, out io.Writer) error {
+func bindAssignedLogin(state, username, account string) error {
+	if !webUsername.MatchString(username) {
+		return errors.New("username must contain 1–64 letters, numbers, or _.@-")
+	}
+	lock, err := lockWebLogin(state)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	path := filepath.Join(state, "assigned-members", filepath.Base(memberLoginPath(state, username)))
+	row, err := readAssignedLogin(path, username)
+	if err != nil || row.Account == account {
+		return err
+	}
+	row.Account = account
+	return writeLogin(path, row)
+}
+
+func configureLogin(state, username string, stdin, member bool, thread, workspace, account string, out io.Writer) error {
 	var password []byte
 	var err error
 	if stdin {
@@ -149,7 +195,7 @@ func configureLogin(state, username string, stdin, member bool, thread, workspac
 	if err != nil {
 		return err
 	}
-	if err = saveScopedLogin(state, username, string(password), member, thread, workspace); err != nil {
+	if err = saveScopedLogin(state, username, string(password), member, thread, workspace, account); err != nil {
 		return err
 	}
 	fmt.Fprintln(out, "Web login saved. Earlier browser sessions for this login are revoked.")

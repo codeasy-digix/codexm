@@ -3,6 +3,7 @@ package nativecli
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/codeasy-digix/codexm/internal/accounts"
 	"github.com/codeasy-digix/codexm/internal/config"
 )
 
@@ -72,14 +74,21 @@ func TestWebMemberOfficialPermissions(t *testing.T) {
 					t.Fatal("member model context contained the owner's instructions")
 				}
 				var request struct {
-					Tools []struct{ Type, Name string }
+					Tools []struct {
+						Type, Name string
+						Tools      []struct{ Type, Name string }
+					}
 				}
 				if err := json.Unmarshal([]byte(body), &request); err != nil {
 					t.Fatal(err)
 				}
 				for _, tool := range request.Tools {
+					if tool.Type == "namespace" && tool.Name == "message_user" && len(tool.Tools) == 1 &&
+						tool.Tools[0].Type == "function" && tool.Tools[0].Name == "request_user_input" {
+						continue // Newer runtimes put the same approved tool in a namespace.
+					}
 					if tool.Type != "function" || (tool.Name != "update_plan" && tool.Name != "request_user_input") {
-						t.Errorf("member model context exposed a tool: %s %s", tool.Type, tool.Name)
+						t.Errorf("member model context exposed a tool: %s %s %v", tool.Type, tool.Name, tool.Tools)
 					}
 				}
 				return
@@ -111,6 +120,105 @@ func TestWebMemberOfficialPermissions(t *testing.T) {
 		t.Fatal("unload a member chat:", err)
 	}
 	send("MEMBER_REOPENED_TURN")
+}
+
+func TestAssignedProjectUsesPinnedLoginAfterIdleWebHandoff(t *testing.T) {
+	f := webOnlyFixture(t)
+	if _, err := accounts.SetNativeDefault(f.c, "alpha"); err != nil {
+		t.Fatal(err)
+	}
+	home, err := prepareWebMemberHome(f.c, "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err := os.ReadFile(filepath.Join(f.c.Runtime.SharedCodexHome, "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), settings, 0600); err != nil {
+		t.Fatal(err)
+	}
+	project, err := filepath.EvalSymlinks(f.cmd.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWebChat(f.ctx, f.c)
+	defer w.Close()
+	call := webTestCall(t, w, f.ctx)
+	create := func() string {
+		t.Helper()
+		got, err := call("web.create", map[string]any{"cwd": project})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got["thread"].(map[string]any)["id"].(string)
+	}
+	id, unrelated := create(), create()
+	const username = "named-project-member"
+	principal := fmt.Sprintf("%x", sha256.Sum256([]byte(username)))
+	grant, _ := json.Marshal(webAssignment{Username: username, Thread: id, Workspace: project, Account: "beta"})
+	if err := config.AtomicWrite(filepath.Join(f.c.StateDir(), "web", "assigned-members", principal+".json"), grant, 0600); err != nil {
+		t.Fatal(err)
+	}
+	write := func(id, principal, account, mode, marker string) (map[string]any, error) {
+		return call("web.send", map[string]any{"thread_id": id, "web_principal": principal, "account": account, "mode": mode, "text": marker})
+	}
+	started, err := write(id, "", "default", "immediate", "GUI_FIXTURE_ACTIVE_ASSIGNED_OWNER")
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-f.active:
+	case <-f.ctx.Done():
+		t.Fatal("the existing turn did not become active")
+	}
+	owner := w.connections["default"]
+	if _, err := write(id, principal, "alpha", "immediate", "WRONG_LOGIN"); !errors.Is(err, errWebMemberPermissions) {
+		t.Fatal("client account override was not denied", err)
+	}
+	if _, err := write(unrelated, principal, "default", "immediate", "WRONG_THREAD"); !errors.Is(err, errWebMemberPermissions) {
+		t.Fatal("unassigned thread was not denied", err)
+	}
+	if _, err := write(id, principal, "default", "immediate", "MUST_NOT_STEER_ADMIN_TURN"); !errors.Is(err, errWebAccountBusy) {
+		t.Fatal("member could not wait for the admin's active turn", err)
+	}
+	if got, err := write(id, principal, "default", "queue", "PINNED_QUEUED_INPUT"); err != nil ||
+		got["status"] != "accepted" || got["account"] != "beta" {
+		t.Fatal("member queue did not use the assigned login", got, err)
+	}
+	if q, err := w.readOwnedQueue(id); err != nil || len(q) != 1 || q[0].Principal != principal || q[0].State != "pending" {
+		t.Fatal("the member input did not wait durably", err)
+	}
+	f.once.Do(func() { close(f.release) })
+	waitWebNativeTurn(t, f, owner, id, started["turn_id"].(string), "completed")
+	for until := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if err := w.advanceOwnedQueue(f.ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		q, err := w.readOwnedQueue(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(q) == 0 {
+			break
+		}
+		if q[0].State == "blocked" || time.Now().After(until) {
+			t.Fatal("assigned input did not leave the queue:", q[0].State, q[0].Detail)
+		}
+	}
+	assertFixtureModelLogin(t, f, "PINNED_QUEUED_INPUT", "beta")
+	got, err := write(id, principal, "default", "immediate", "PINNED_DIRECT_INPUT")
+	if err != nil || got["thread_id"] != id || got["status"] != "accepted" {
+		t.Fatal("member could not directly work in the same conversation", got, err)
+	}
+	assertFixtureModelLogin(t, f, "PINNED_DIRECT_INPUT", "beta")
+	loaded, err := webLoadedThreads(f.ctx, owner.client)
+	if _, ok := loaded[unrelated]; !ok || err != nil {
+		t.Fatal("handoff changed an unrelated web chat", err)
+	}
+	if accounts.LinkedNativeDefault(f.c) != "alpha" {
+		t.Fatal("the native default was changed by the member")
+	}
 }
 
 func TestAssignedProjectNativeDelivery(t *testing.T) {

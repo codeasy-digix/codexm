@@ -15,11 +15,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/codeasy-digix/codexm/internal/accounts"
 	"github.com/codeasy-digix/codexm/internal/catalog"
 	"github.com/codeasy-digix/codexm/internal/config"
 	"github.com/codeasy-digix/codexm/internal/service"
@@ -103,6 +105,7 @@ func Command(ctx context.Context, c config.Config, self string, args []string, o
 	passwordStdin := f.Bool("password-stdin", false, "read web password from stdin (web user)")
 	member := f.Bool("member", false, "create or update a separate web member (web user)")
 	assigned := f.String("thread", "", "restrict this member to one existing chat and its project directory")
+	account := f.String("codex-account", "", "use this named Codex login for the assigned chat (web user)")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
@@ -114,6 +117,27 @@ func Command(ctx context.Context, c config.Config, self string, args []string, o
 	}
 	state := filepath.Join(c.StateDir(), "web")
 	if action == "user" {
+		if *account != "" {
+			if !*member {
+				return errors.New("--codex-account requires --member with an assigned chat")
+			}
+			if err := accounts.ValidateNativeAccount(c, *account); err != nil {
+				return err
+			}
+			if slices.Contains(c.AccountRegistry.Removed, *account) || accounts.InspectIdentity(c, *account).Key == "" {
+				return errors.New("a registered Codex login with a verifiable identity is required")
+			}
+			if *assigned == "" {
+				if *passwordStdin {
+					return errors.New("binding an existing assignment does not read a web password")
+				}
+				if err := bindAssignedLogin(state, *username, *account); err != nil {
+					return err
+				}
+				fmt.Fprintln(out, "Assigned Codex login updated. The web password is unchanged.")
+				return nil
+			}
+		}
 		var workspace string
 		if *assigned != "" {
 			if !*member {
@@ -137,9 +161,9 @@ func Command(ctx context.Context, c config.Config, self string, args []string, o
 				return errors.New("choose a chat with a dedicated project directory")
 			}
 		}
-		return configureLogin(state, *username, *passwordStdin, *member, *assigned, workspace, out)
+		return configureLogin(state, *username, *passwordStdin, *member, *assigned, workspace, *account, out)
 	}
-	if *username != "" || *passwordStdin || *member || *assigned != "" {
+	if *username != "" || *passwordStdin || *member || *assigned != "" || *account != "" {
 		return errors.New("login options require codexm web user")
 	}
 	if *webOnly && action != "start" && action != "serve" {

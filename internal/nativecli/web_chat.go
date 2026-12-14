@@ -237,6 +237,9 @@ func (w *WebChat) verifyLogin(ctx context.Context, c *webConnection) error {
 
 func (c *webConnection) verifyExecutionLogin(ctx context.Context) error {
 	if c.login.Key == "" {
+		if c.memberRuntime && c.account != "default" {
+			return errors.New("지정된 Codex 계정의 로그인을 확인해 주세요.")
+		}
 		return nil
 	} // API-key/custom providers have no ChatGPT claims.
 	return verifyLiveWebLogin(ctx, c.client, c.login)
@@ -442,7 +445,8 @@ func (w *WebChat) prepare(ctx context.Context, c *webConnection, id string) erro
 	}
 	binding := member
 	if grant := assignedProject(ctx); grant != nil {
-		if !c.memberRuntime || grant.Thread != id || (member != "" && member != grant.principal) {
+		if !c.memberRuntime || c.account != grant.executionAccount() || grant.Thread != id ||
+			(member != "" && member != grant.principal) {
 			return errWebMemberPermissions
 		}
 		member, binding = grant.principal, grant.binding()

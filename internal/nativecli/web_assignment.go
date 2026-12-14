@@ -19,6 +19,7 @@ type webAssignment struct {
 	Username  string
 	Thread    string
 	Workspace string
+	Account   string `json:"codex_account,omitempty"`
 	principal string
 }
 
@@ -48,6 +49,9 @@ func readWebAssignment(c config.Config, principal string) (*webAssignment, error
 	}
 	hash := sha256.Sum256([]byte(strings.ToLower(grant.Username)))
 	if hex.EncodeToString(hash[:]) != principal || !threadID.MatchString(grant.Thread) || !filepath.IsAbs(grant.Workspace) {
+		return nil, errWebMemberPermissions
+	}
+	if grant.Account != "" && (!config.Nickname.MatchString(grant.Account) || grant.Account == "default") {
 		return nil, errWebMemberPermissions
 	}
 	canonical, err := filepath.EvalSymlinks(grant.Workspace)
@@ -81,8 +85,20 @@ func (g *webAssignment) permits(method string, p webParams) bool {
 
 func (g *webAssignment) binding() string { return g.principal + ":" + g.Workspace }
 
+func (g *webAssignment) executionAccount() string {
+	if g.Account == "" {
+		return "default"
+	}
+	return g.Account
+}
+
+func (g *webAssignment) verifiedConnection(id string, c *webConnection) bool {
+	return id == g.Thread && c != nil && c.memberRuntime &&
+		c.account == g.executionAccount() && c.memberVerified(id, g.binding())
+}
+
 func (g *webAssignment) ownsWriter(id string, owner *webInputOwner) bool {
-	return g == nil || (id == g.Thread && owner != nil && owner.web != nil && owner.web.memberRuntime && owner.web.memberVerified(id, g.binding()))
+	return g == nil || (owner != nil && g.verifiedConnection(id, owner.web))
 }
 
 // System binaries remain readable through the native minimal profile. The

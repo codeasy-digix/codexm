@@ -300,11 +300,20 @@ func (w *WebChat) acquireWebChat(ctx context.Context, target *webConnection, id 
 	}
 	switch len(pids) {
 	case 1:
-		if target.memberRuntime && pids[0] != target.process.PID {
-			return nil, errWebMemberPermissions
-		}
-		if g := assignedProject(ctx); g != nil && (!target.memberRuntime || !target.memberVerified(id, g.binding())) {
-			return nil, errWebMemberPermissions
+		if target.memberRuntime {
+			grant := assignedProject(ctx)
+			if pids[0] != target.process.PID {
+				if grant == nil || grant.Account == "" || grant.Thread != id || !request.prepare {
+					return nil, errWebMemberPermissions
+				}
+				if err := w.releaseAssignedWebWriter(ctx, target, grant, pids[0]); err != nil {
+					return nil, err
+				}
+				break
+			}
+			if grant != nil && !grant.verifiedConnection(id, target) {
+				return nil, errWebMemberPermissions
+			}
 		}
 		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 		if request.direct && pids[0] != target.process.PID && w.isGUIInputWriter(probe, pids[0]) {
@@ -382,6 +391,35 @@ func (w *WebChat) acquireWebChat(ctx context.Context, target *webConnection, id 
 		return nil, err
 	}
 	return w.openInputOwner(ctx, id, target.process.PID)
+}
+
+// An assigned member can move this one idle chat from the app's own server to
+// the restricted login. An existing turn or native queue stays with its owner.
+func (w *WebChat) releaseAssignedWebWriter(ctx context.Context, target *webConnection, grant *webAssignment, pid int) error {
+	id := grant.Thread
+	source, err := w.openInputOwnerFor(ctx, id, pid, false)
+	if err != nil {
+		return errWebOtherOwner
+	}
+	defer source.release()
+	if source.web.memberRuntime && !source.web.memberVerified(id, grant.binding()) {
+		return errWebMemberPermissions
+	}
+	if err := w.verifyLogin(ctx, target); err != nil {
+		return err
+	}
+	if err := w.settleWebTurn(ctx, source, id, false, nil); err != nil {
+		return err
+	}
+	queue, err := readWebQueue(ctx, source.client, id)
+	if err != nil {
+		return err
+	}
+	if len(queue.Data) != 0 {
+		return errors.New("기존 실행의 Codex 대기 입력이 끝나기를 기다리고 있습니다.")
+	}
+	_, err = w.releaseWebChat(ctx, source, id, false, nil)
+	return err
 }
 
 // The browser can stop a CLI CodexM itself launched only for an explicit

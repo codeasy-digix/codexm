@@ -102,8 +102,21 @@ func TestAssignedLoginCannotDowngradeToOrdinaryMember(t *testing.T) {
 	if err := saveLogin(dir, "owner-example", "fixture-password"); err != nil {
 		t.Fatal(err)
 	}
-	if err := saveScopedLogin(dir, username, "fixture-password", true, thread, dir); err != nil {
+	if err := saveScopedLogin(dir, username, "fixture-password", true, thread, dir, ""); err != nil {
 		t.Fatal(err)
+	}
+	assigned := filepath.Join(dir, "assigned-members", filepath.Base(memberLoginPath(dir, username)))
+	original, err := readAssignedLogin(assigned, username)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bindAssignedLogin(dir, username, "project-runner"); err != nil {
+		t.Fatal(err)
+	}
+	bound, err := readAssignedLogin(assigned, username)
+	if err != nil || bound.Hash != original.Hash || bound.Salt != original.Salt ||
+		bound.Thread != thread || bound.Workspace != dir || bound.Account != "project-runner" {
+		t.Fatal("binding the Codex account did not preserve the login and grant", err)
 	}
 	if err := saveWebLogin(dir, username, "new-fixture-password", true); err != nil {
 		t.Fatal(err)
@@ -112,12 +125,12 @@ func TestAssignedLoginCannotDowngradeToOrdinaryMember(t *testing.T) {
 	if _, err := os.Stat(ordinary); !os.IsNotExist(err) {
 		t.Fatal("an older server could authenticate the assigned login")
 	}
-	data, err := os.ReadFile(filepath.Join(dir, "assigned-members", filepath.Base(ordinary)))
+	data, err := os.ReadFile(assigned)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var row loginRecord
-	if json.Unmarshal(data, &row) != nil || row.Thread != thread || row.Workspace != dir {
+	if json.Unmarshal(data, &row) != nil || row.Thread != thread || row.Workspace != dir || row.Account != "project-runner" {
 		t.Fatal("a password change lost the assignment")
 	}
 	if err := saveLogin(dir, username, "fixture-password"); err == nil {

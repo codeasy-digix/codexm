@@ -183,6 +183,13 @@ codexm web uninstall
 회원 채팅은 별도 실행 환경에서 기본 Codex 로그인으로 메시지를 처리한다. 호스트 프로젝트,
 터미널, 계정 설정, GUI 제어와 알림 구독은 기본 웹 로그인에서 사용할 수 있다.
 
+기존 프로젝트 채팅 한 개를 회원에게 배정할 때는 `web user`에 `--member --thread THREAD_ID`를
+추가한다. `--codex-account ACCOUNT_NAME`으로 등록된 Codex 로그인을 고정할 수 있다. 이미
+배정한 회원의 실행 계정만 바꾸려면 `codexm web user --member --username MEMBER_NAME
+--codex-account ACCOUNT_NAME`을 실행한다. 웹 비밀번호는 유지되며 해당 회원은 다시 로그인한다.
+회원이 실행하면 작업은 배정한 채팅과 프로젝트의 제한된 환경에서 진행된다. 웹이 해당 채팅을
+다른 계정으로 보유 중이면 진행 중인 작업과 Codex 대기 입력이 끝난 뒤 인계한다.
+
 ### macOS 웹 서비스의 파일 권한
 
 고정된 **CodexM Web.app**이 launchd 작업의 부모로 실행되면 macOS는 그 앱에 웹 서비스의

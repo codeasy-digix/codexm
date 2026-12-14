@@ -27,10 +27,18 @@ func (w *WebChat) chatConnection(ctx context.Context, account string, member boo
 	}
 	slot := account
 	if member {
-		if !w.webOnly || account != "default" {
+		if !w.webOnly {
 			return nil, errWebMemberPermissions
 		}
 		slot = webMemberSlot
+		if grant := assignedProject(ctx); grant != nil {
+			account = grant.executionAccount()
+			if grant.Account != "" {
+				slot += ":" + account
+			}
+		} else if account != "default" {
+			return nil, errWebMemberPermissions
+		}
 	}
 	if account != "default" {
 		if err := accounts.ValidateNativeAccount(w.c, account); err != nil {
@@ -46,6 +54,9 @@ func (w *WebChat) chatConnection(ctx context.Context, account string, member boo
 		return nil, err
 	}
 	identity := accounts.InspectIdentity(w.c, account)
+	if grant := assignedProject(ctx); grant != nil && grant.Account != "" && identity.Key == "" {
+		return nil, errors.New("지정된 Codex 계정의 로그인을 확인해 주세요.")
+	}
 	if old := w.connections[slot]; w.webOnly && old != nil && old.inUse == 0 {
 		select {
 		case <-old.client.ProcessDone:
