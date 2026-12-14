@@ -66,16 +66,22 @@ th { background: #f4f4f4; text-align: left; }
 tr { break-inside: avoid; }
 thead { display: table-header-group; }
 </style></head><body><main>${markup}</main></body></html>`, { mode: 0o600 });
+    // Chromium on macOS can write a complete PDF and then fail during teardown.
+    // The unique output file is authoritative only after its trailer is checked.
     await run(browser, [
       "--headless", "--no-first-run", "--no-default-browser-check", "--disable-extensions",
       "--disable-background-networking", "--disable-component-update", "--no-pdf-header-footer",
       `--user-data-dir=${join(directory, "profile")}`, `--print-to-pdf=${output}`, pathToFileURL(source).href,
     ], { cwd: directory, env: { HOME: directory, TMPDIR: directory, PATH: "/usr/bin:/bin", LANG: "en_US.UTF-8" },
-      timeout: 35_000, maxBuffer: 512 * 1024 });
+      timeout: 35_000, maxBuffer: 512 * 1024 }).catch(() => {});
     const info = await stat(output);
     if (!info.isFile() || info.size > 20 * 1024 * 1024) throw new Error("invalid PDF size");
     const pdf = await readFile(output);
     if (pdf.subarray(0, 5).toString("ascii") !== "%PDF-") throw new Error("invalid PDF header");
+    const trailer = /(?:^|[\r\n])startxref\s+(\d+)\s+%%EOF\s*$/.exec(pdf.subarray(-1024).toString("latin1"));
+    const xref = Number(trailer?.[1]);
+    if (!(xref > 0 && xref < pdf.length) || !/^(?:xref\b|\d+\s+\d+\s+obj\b)/.test(pdf.toString("ascii", xref, xref + 36)))
+      throw new Error("incomplete PDF trailer");
     return pdf;
   } catch (error) {
     if (error instanceof LoginError) throw error;
