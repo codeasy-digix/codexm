@@ -7,7 +7,7 @@ import { artifactURL, attributedTurnItems, defaultMemberColor, orderTurnItems, t
   type ChatItem, type ChatTurn, type MemberAppearance, type MemberAuthor, type RelayedInput } from "../contracts/web";
 import { FileLink, MediaPreview } from "./ChatFiles";
 import { ChatWorkItem, type WorkItemEntry } from "./ChatWorkItem";
-import { AnswerDownloads } from "./AnswerDownloads";
+import { MessageExports } from "./MessageExports";
 
 const markdownComponents: Components = {
   table({ node: _node, ...props }) {
@@ -151,7 +151,9 @@ function MemberBadge({ author, color, thread, admin }: MemberLabel) {
   </div>;
 }
 
-function UserMessage({ text, attachments, member }: { text: string; attachments?: React.ReactNode[]; member?: MemberLabel }) {
+function UserMessage({ thread, id, title, text, attachments, member }: {
+  thread: string; id: string; title: string; text: string; attachments?: React.ReactNode[]; member?: MemberLabel;
+}) {
   const content = <>{(text || !attachments?.length) && <p>{text}</p>}{attachments}</>;
   return <div className={`user-message${attachments?.length && !member ? " attached-message" : ""}`}>
     <span className="sr-only">{member ? "사용자 질문" : "나"}</span>
@@ -159,6 +161,7 @@ function UserMessage({ text, attachments, member }: { text: string; attachments?
       {content}
       <MemberBadge {...member} />
     </div> : content}
+    {text.trim() && <MessageExports thread={thread} id={id} title={title} text={text} kind="question" />}
   </div>;
 }
 
@@ -364,7 +367,7 @@ export function ChatMessages({thread,title,turns,account,external,liveTurnId,rel
   return <div className="turns">{turns.map(turn => <MessageTurn key={turn.id} turn={turn} thread={thread} title={title}
     account={account} external={external} current={turn.id === liveTurnId} media={media} inputs={relayedByTurn.get(turn.id)}
     appearance={appearance} admin={admin} />)}
-    {after.map(input => <UserMessage key={input.id} text={input.text} />)}</div>;
+    {after.map(input => <UserMessage key={input.id} thread={thread} id={input.id} title={title} text={input.text} />)}</div>;
 }
 
 const emptyInputs: RelayedInput[] = [];
@@ -405,7 +408,8 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, ex
         }
         const content = attachments.size ? item.content?.filter((_part, i) => !attachments.has(i)) : item.content;
         const text = displayNativeInput(inputText(content));
-        return <UserMessage key={item.id} text={text} attachments={attachments.size ? [...attachments.values()] : undefined} member={member} />;
+        return <UserMessage key={item.id} thread={thread} id={item.id} title={title} text={text}
+          attachments={attachments.size ? [...attachments.values()] : undefined} member={member} />;
       }
       if (item.type === "contextCompaction") {
         return <p className="assistant-message muted" key={item.id}>{turn.status === "completed" ? "컨텍스트를 압축했습니다." :
@@ -447,7 +451,7 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, ex
       {attributed.slice(start, Math.min(detailsAt, end)).map(render)}
       {detailsAt >= start && (detailsAt < end || end === messages.length) && <TurnDetails thread={thread} turn={turn} account={account} external={external} current={current} />}
       {attributed.slice(Math.max(detailsAt, start), end).map(render)}
-      {answer && <AnswerDownloads thread={thread} turn={turn.id} title={title} text={answer} />}
+      {answer && <MessageExports thread={thread} id={turn.id} title={title} text={answer} kind="answer" />}
       {end < messages.length && <button className="text-button" onClick={() => setFirstItem(end >= lastStart ? undefined : messages[end].id)}>이 작업의 다음 메시지</button>}
       {turn.error&&<p role="alert" className="inline-error">{turn.error.message}</p>}
     </article>;

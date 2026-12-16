@@ -35,7 +35,7 @@ async function chromePath() {
 
 export async function answerPDF(text: string) {
   if (!text.trim() || Buffer.byteLength(text) > maxAnswerBytes)
-    throw new LoginError("PDF로 저장할 수 있는 답변 크기를 초과했습니다.", 413);
+    throw new LoginError("PDF로 저장할 수 있는 메시지 크기를 초과했습니다.", 413);
   if (rendering) throw new LoginError("다른 PDF를 만들고 있습니다. 잠시 후 다시 눌러 주세요.", 429);
   rendering = true;
   let directory: string | undefined;

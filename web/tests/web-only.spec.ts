@@ -116,8 +116,9 @@ test("a lost send acknowledgement recovers the draft from its receipt without re
   await expect(page.getByRole("button", { name: "초안 계속 편집" })).toHaveCount(0);
 });
 
-test("native input spaces and streaming Markdown render before the turn ends", async ({ page }) => {
+test("question exports preserve Markdown while the reply streams", async ({ page, context }, testInfo) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: url! });
   await openFixture(page);
   await page.getByRole("button", { name: "새 채팅", exact: true }).click();
   const dialog = page.getByRole("dialog");
@@ -131,13 +132,40 @@ test("native input spaces and streaming Markdown render before the turn ends", a
   await page.getByLabel("메시지", { exact: true }).fill(`${marker}\n첫째 줄&#x20;\n둘째 줄&#32;\n\n${literal}`);
   await page.getByRole("button", { name: "즉시 실행", exact: true }).click();
 
+  const expected = `${marker}\n첫째 줄 \n둘째 줄 \n\n${literal}`;
   const prompt = page.locator(".user-message p").filter({ hasText: marker });
-  await expect.poll(() => prompt.textContent()).toBe(`${marker}\n첫째 줄 \n둘째 줄 \n\n${literal}`);
+  await expect.poll(() => prompt.textContent()).toBe(expected);
   const live = page.locator(".live-message");
   await expect(live.getByRole("heading", { name: "스트리밍 제목" })).toBeVisible();
   await expect(live.locator("strong")).toHaveText("강조된 문장");
   await expect(live.getByRole("table").getByRole("cell", { name: "예시 값" })).toBeVisible();
   await expect(live.locator("pre code")).toHaveText("코드 표기");
+
+  const question = page.locator(".user-message").filter({ hasText: marker });
+  const markdownFile = page.waitForEvent("download");
+  await question.getByRole("button", { name: "질문 Markdown 다운로드", exact: true }).click();
+  const markdown = await markdownFile;
+  const mdPath = testInfo.outputPath("question.md");
+  expect(markdown.suggestedFilename()).toMatch(/-질문-.*\.md$/);
+  await markdown.saveAs(mdPath);
+  expect(readFileSync(mdPath, "utf8")).toBe(expected);
+  const copy = question.getByRole("button", { name: "질문 Markdown 복사", exact: true });
+  await copy.click();
+  await expect(copy).toHaveText("복사 완료");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
+
+  if (process.env.CODEXM_WEB_TEST_PDF === "1") {
+    const [pdf, request] = await Promise.all([
+      page.waitForEvent("download"),
+      page.waitForRequest(req => req.method() === "POST" && new URL(req.url()).pathname === "/auth/answer-pdf"),
+      question.getByRole("button", { name: "질문 PDF 다운로드", exact: true }).click(),
+    ]);
+    expect(request.postDataJSON()).toEqual({ thread: new URL(page.url()).pathname.split("/").at(-1), text: expected });
+    expect(pdf.suggestedFilename()).toMatch(/-질문-.*\.pdf$/);
+    const pdfPath = testInfo.outputPath("question.pdf");
+    await pdf.saveAs(pdfPath);
+    expect(readFileSync(pdfPath).subarray(0, 5).toString()).toBe("%PDF-");
+  }
   const stop = page.getByRole("button", { name: "현재 턴 중지" });
   await expect(stop).toBeVisible();
   await stop.click();
