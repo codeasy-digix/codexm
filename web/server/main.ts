@@ -17,8 +17,8 @@ import { serveUpload } from "./uploads";
 import { LocalTerminal } from "./local-terminal";
 import { WebChatOwnership, assignedChatMethods, webMemberMethods, webThreadMethods } from "./ownership";
 import { bridgeContract, chatIdFromPath, chatTitle, type ChatThread } from "../imports/contracts/web";
-import { emptyChatSettings, parseChatSettingsPatch, type ChatSettings } from "../imports/contracts/chat-settings";
-import { readChatDefaults, saveChatDefaults } from "./chat-defaults";
+import { emptyChatSettings, parseChatSettings, parseChatSettingsPatch, type ChatSettings } from "../imports/contracts/chat-settings";
+import { readChatDefaults, readThreadSettings, saveChatDefaults, saveThreadSettings } from "./chat-defaults";
 import { isMemberParticipant, memberColorPattern, memberPrincipalPattern, readLegacyMemberAuthors,
   readMemberColors, saveMemberColor } from "./member-appearance";
 import { answerPDF, maxAnswerBytes } from "./answer-pdf";
@@ -63,6 +63,7 @@ const pushes = (() => {
 const connections = new Map<string, Meteor.Connection>();
 const historyChanges = new EventEmitter().setMaxListeners(0);
 const chatDefaultsChanges = new EventEmitter().setMaxListeners(0);
+const chatSettingsChanges = new EventEmitter().setMaxListeners(0);
 const memberColorChanges = new EventEmitter().setMaxListeners(0);
 const methods = new Map<string, { mutation: boolean; model: boolean }>();
 const internalMethods = new Set(["web.completions", "web.historyVersion", "web.historySources", "web.historyPage",
@@ -88,6 +89,20 @@ const identity = (id?: string) => {
 };
 const owner = (id?: string) => identity(id).browser;
 const chatNotFound = () => new Meteor.Error("chat_not_found", "채팅을 찾을 수 없습니다.");
+const settingsUnavailable = () => new Meteor.Error("settings_unavailable", "채팅 실행 설정을 저장하거나 불러오지 못했습니다.");
+function allowsChatSettings(connection: string | undefined, session: ReturnType<typeof identity>, thread: string) {
+  const current = identity(connection);
+  return current.principal === session.principal && current.browser === session.browser &&
+    ownership.owns(session.principal, thread, auth.assignedThread(session.principal));
+}
+
+async function chatSettingsSession(connection: string | undefined, thread: string) {
+  const session = identity(connection);
+  if (typeof thread !== "string" || !thread || chatIdFromPath("/chat/" + thread) !== thread ||
+      !await ownership.permits(session.principal, thread, auth.assignedThread(session.principal))) throw chatNotFound();
+  return session;
+}
+
 async function canAccessThread(session: string, thread: string) {
   try {
     const principal = auth.principal(session);
@@ -332,6 +347,27 @@ Meteor.methods({
     catch { throw new Meteor.Error("settings_unavailable", "채팅 설정을 저장하지 못했습니다."); }
     chatDefaultsChanges.emit(principal, values);
   },
+  async "codexm.saveChatSettings"(thread: string, input: unknown, importing = false) {
+    const connection = this.connection?.id;
+    const session = await chatSettingsSession(connection, thread);
+    if (!allowsChatSettings(connection, session, thread)) throw chatNotFound();
+    const { principal } = session;
+    let values: ChatSettings;
+    if (importing === true) {
+      const legacy = parseChatSettings(input);
+      if (!legacy) throw new Meteor.Error("invalid_input");
+      if (principal !== webAdmin) delete legacy.account;
+      try { values = saveThreadSettings(state!, principal, thread, { legacy }); }
+      catch { throw settingsUnavailable(); }
+    } else {
+      const patch = parseChatSettingsPatch(input);
+      if (!patch || importing !== false) throw new Meteor.Error("invalid_input");
+      if (principal !== webAdmin && patch.account !== undefined) throw new Meteor.Error("forbidden");
+      try { values = saveThreadSettings(state!, principal, thread, { patch }); }
+      catch { throw settingsUnavailable(); }
+    }
+    chatSettingsChanges.emit(`${principal}:${thread}`, values);
+  },
   async "codexm.setMemberColor"(thread: string, member: string, color: string) {
     const connection = this.connection?.id;
     const { browser, principal } = identity(connection);
@@ -527,6 +563,32 @@ Meteor.publish("codexm.chatChanges", async function (thread: string) {
   this.added("codexm_history_watch", thread, { sequence: 0, legacy, ...colorPatch() });
   historyChanges.on(thread, notify);
   memberColorChanges.on("changed", notifyColors);
+  this.ready();
+});
+
+Meteor.publish("codexm.chatSettings", async function (thread: string) {
+  let stopped = false;
+  this.onStop(() => { stopped = true; });
+  const connection = this.connection.id;
+  const session = await chatSettingsSession(connection, thread);
+  if (stopped) return;
+  if (!allowsChatSettings(connection, session, thread)) throw chatNotFound();
+  const id = `${session.principal}:${thread}`;
+  let values: ChatSettings;
+  try { values = readThreadSettings(state!, session.principal, thread); }
+  catch { throw settingsUnavailable(); }
+  const changed = (values: ChatSettings) => {
+    try {
+      if (allowsChatSettings(connection, session, thread)) {
+        this.changed("codexm_chat_settings", id, { values });
+        return;
+      }
+    } catch { /* The connection may have signed out. */ }
+    this.error(chatNotFound());
+  };
+  this.added("codexm_chat_settings", id, { values });
+  chatSettingsChanges.on(id, changed);
+  this.onStop(() => chatSettingsChanges.off(id, changed));
   this.ready();
 });
 

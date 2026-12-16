@@ -3,10 +3,11 @@ import { effortLabel, inheritTurnSelection, modelsForPicker, resolveTurnSelectio
 import { HeaderPicker } from "./HeaderPicker";
 import { shortcutFromEvent, shortcutLabel, type ChatShortcuts } from "./chat-shortcuts";
 
-export function TurnSettings({ chat, models, loading, modelError, retryModels, selection, onSelectionChange, shortcuts, shortcutsEnabled, deferred }: {
+export function TurnSettings({ chat, models, loading, disabled, modelError, retryModels, selection, onSelectionChange, shortcuts, shortcutsEnabled, deferred }: {
   chat: ChatThread;
   models: ChatModel[];
   loading: boolean;
+  disabled: boolean;
   modelError?: string;
   retryModels: () => void;
   selection: TurnSelection;
@@ -40,7 +41,7 @@ export function TurnSettings({ chat, models, loading, modelError, retryModels, s
   }
 
   useEffect(() => {
-    if (!shortcutsEnabled) return;
+    if (disabled || !shortcutsEnabled) return;
     const keydown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.target instanceof Element && event.target.closest("dialog")) return;
       const shortcut = shortcutFromEvent(event);
@@ -73,14 +74,14 @@ export function TurnSettings({ chat, models, loading, modelError, retryModels, s
   }));
 
   return <>
-    <HeaderPicker label="모델" value={selectedModel?.model ?? ""} options={modelOptions} disabled={!models.length}
+    <HeaderPicker label="모델" value={selectedModel?.model ?? ""} options={modelOptions} disabled={disabled || !models.length}
       placeholder={loading ? "불러오는 중…" : selection.model || chat.model || "모델"}
       onChange={value => pickModel(value === inheritedModel?.model ? "" : value)} />
     <button type="button" className="fast-toggle" aria-label="Fast 모드" aria-pressed={fastOn}
-      disabled={!fastAvailable} title={fastAvailable ? "다음 CodexM 턴의 Fast 모드" :
+      disabled={disabled || !fastAvailable} title={fastAvailable ? "다음 CodexM 턴의 Fast 모드" :
         fastFallback ? "이 모델은 표준 속도로 실행합니다." : "이 모델에서 Fast를 사용할 수 없습니다."}
       onClick={() => onSelectionChange({ fast: !selection.fast })}>Fast {fastOn ? "On" : "Off"}</button>
-    <HeaderPicker label="Reasoning effort" value={effort ?? ""} options={effortOptions} disabled={!efforts.length}
+    <HeaderPicker label="Reasoning effort" value={effort ?? ""} options={effortOptions} disabled={disabled || !efforts.length}
       placeholder={effort ? effortLabel(effort) : "Effort"}
       onChange={value => pickEffort(value === compatibleInheritedEffort ? "" : value)} />
     {error && <p className="turn-settings-note inline-error" role="alert">{error}</p>}

@@ -1,7 +1,37 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { effectiveChatSettings, parseChatSettingsPatch, updateChatSettings } from "../imports/contracts/chat-settings";
 import { inheritTurnSelection, resolveTurnSelection, type ChatModel, type ChatThread } from "../imports/contracts/web";
+import { readChatDefaults, readThreadSettings, saveChatDefaults, saveThreadSettings } from "../server/chat-defaults";
+
+test("saved chat settings merge fields for one login and chat and respect bulk resets", () => {
+  const dir = mkdtempSync(join(tmpdir(), "codexm-chat-settings-"));
+  const principal = "owner", thread = "first-chat";
+  const saved = () => readThreadSettings(dir, principal, thread);
+  const effective = () => effectiveChatSettings(readChatDefaults(dir, principal), saved());
+  try {
+    const legacy = updateChatSettings({}, { account: "old-login", model: "chat-model", effort: "high" }, () => 0);
+    saveChatDefaults(dir, principal, { account: "bulk-login" });
+    saveThreadSettings(dir, principal, thread, { legacy });
+    assert.deepEqual(effective(), { account: "bulk-login", model: "chat-model", effort: "high" });
+    saveThreadSettings(dir, principal, thread, { patch: { effort: "medium", fast: true } });
+    saveThreadSettings(dir, principal, thread, { patch: { account: "chosen-login" } });
+    // A second browser with an older local value cannot overwrite a saved one.
+    saveThreadSettings(dir, principal, thread, { legacy });
+    assert.deepEqual(effective(), { account: "chosen-login", model: "chat-model", effort: "medium", fast: true });
+    assert.deepEqual(readThreadSettings(dir, "member", thread), {});
+    assert.deepEqual(readThreadSettings(dir, principal, "other-chat"), {});
+    saveChatDefaults(dir, principal, { effort: "high" });
+    assert.equal(effective().effort, "high");
+    saveThreadSettings(dir, principal, thread, { patch: { effort: "medium" } });
+    assert.deepEqual(effective(), { account: "chosen-login", model: "chat-model", effort: "medium", fast: true });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("a bulk setting supersedes only earlier selections of that field", () => {
   const local = updateChatSettings({}, { account: "first", model: "chat-model", effort: "high", fast: true }, () => 0);

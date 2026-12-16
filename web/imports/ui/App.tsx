@@ -74,8 +74,11 @@ export function App() {
   const defaultAccount = catalog?.defaultAccount || accounts.find(candidate => candidate.default)?.name;
   const defaultLabel = defaultAccount ? `${defaultAccount} (기본)` : "기본 계정";
   const defaults: ChatSettings = data.chatDefaults ?? emptyChatSettings;
-  const settingsLoaded = data.chatDefaults !== undefined;
-  const { settings, edit } = useChatSettings(access.principal, threadId, defaults);
+  const defaultsLoaded = data.chatDefaults !== undefined;
+  const preferences = useChatSettings(access.principal, threadId, defaults, access.online);
+  const { settings, edit } = preferences;
+  const settingsLoaded = defaultsLoaded && preferences.ready;
+  const canEditSettings = access.online && settingsLoaded && !preferences.saving;
   const selection = {
     model: settings.model ?? inheritTurnSelection.model,
     effort: settings.effort ?? inheritTurnSelection.effort,
@@ -93,7 +96,7 @@ export function App() {
   const readAccount = accountAvailable ? account : chatAccount;
   const projects=[...(catalog?.projects||[]),...(catalog?.otherProjects||[])];
   const selectedProject = projects.find(p => p.id === project);
-  const newChatReady = settingsLoaded && !!catalog && (!project || !!selectedProject);
+  const newChatReady = defaultsLoaded && !!catalog && (!project || !!selectedProject);
   const chatState=useChatHistory(ready, selected, readAccount, access.online, access.principal, access.historyScope);
   const history=chatState.history?.thread.id===selected?.id?chatState.history:undefined;
   const displayTurns = chatState.past?.page.turns ?? history?.turns;
@@ -141,7 +144,7 @@ export function App() {
   const isArchived=history?.thread.archived??selected?.archived??false;
   const terminalProject = threadId ? selected?.projectId ?? history?.thread.projectId ?? "" : project;
   const modelState = useChatModels(ready && access.online && accountAvailable &&
-    ((!!selected && !isArchived) || dialog?.kind === "settings"), account, history?.loginGeneration);
+    ((settingsLoaded && !!selected && !isArchived) || dialog?.kind === "settings"), account, history?.loginGeneration);
   const displayChats = useMemo(() => catalog?.threads ?? [], [catalog?.threads]);
   useHistoryPrefetch(chatList, displayChats, threadId, sidebarOpen, ready && access.online, access.principal, chatState.prefetch);
 
@@ -299,8 +302,9 @@ export function App() {
     setSidebar(false);setError("");setNotice("");
   }
   function changeChatSettings(patch: ChatSettingsPatch) {
+    if (!canEditSettings) return;
     if (!chat || (patch.account === undefined && !patch.model)) {
-      edit(threadId, patch);
+      void edit(threadId, patch);
       return;
     }
     // Preserve the values currently shown when switching to a different
@@ -310,7 +314,7 @@ export function App() {
     if (!selection.effort && next.effort === undefined && current.inheritedEffort) next.effort = current.inheritedEffort;
     const inheritedModel = chat.model || current.chatModel?.model;
     if (patch.account !== undefined && !selection.model && inheritedModel) next.model = inheritedModel;
-    edit(threadId, next);
+    void edit(threadId, next);
   }
   function filter(next:Section,id="") {setSection(next);setProject(id);}
   function openDialog(next:Dialog) {
@@ -331,7 +335,7 @@ export function App() {
       if(dialog.kind==="new") {
         const result=await mutate("web.create",{cwd:formPath,project_id:formProject,account:formAccount});
         if (defaults.account?.value && defaults.account.value !== formAccount)
-          edit(result.thread.id, { account: formAccount });
+          void edit(result.thread.id, { account: formAccount });
         choose({ ...result.thread, projectId: formProject || "" });
       } else if(dialog.kind==="project") {
         const result=await mutate("web.projectCreate",{name:formName,cwd:formPath});filter("chats",result.project.id);setNotice("프로젝트를 추가했습니다.");
@@ -427,12 +431,12 @@ export function App() {
         <div className={`chat-header-controls${chat && !isArchived ? " has-turn-settings" : ""}`}>
           {access.admin && <div className="account-header">
             <div className="account-actions-row">
-              {accountAvailable && (!threadId || selected) && <AccountLimits
+              {settingsLoaded && accountAvailable && (!threadId || selected) && <AccountLimits
                 key={account + ":" + (account === "default" ? defaultLabel : "")}
                 account={account} label={account === "default" ? defaultLabel : account} online={access.online} />}
               <HeaderPicker className="account-select" label="이번에 사용할 계정"
                 value={account === "default" ? defaultAccountOption : account} options={accountOptions}
-                disabled={!settingsLoaded || !!threadId && !selected}
+                disabled={!canEditSettings || !!threadId && !selected}
                 onChange={value => changeChatSettings({ account: value })} />
             </div>
           </div>}
@@ -440,7 +444,8 @@ export function App() {
             key={`${chat.id}:${account}`}
             chat={chat}
             models={modelState.models}
-            loading={modelState.loading}
+            loading={modelState.loading || !settingsLoaded}
+            disabled={!canEditSettings}
             modelError={modelState.error}
             retryModels={modelState.retry}
             selection={selection}
@@ -461,8 +466,12 @@ export function App() {
         {access.message || "서버 연결을 복구하는 중…"}
         <button className="text-button" type="button" onClick={reconnect}>다시 연결</button>
       </div>}
+      {selected && access.online && (preferences.readError || preferences.saveError) && <div className="banner error-banner" role="alert">
+        {preferences.readError || preferences.saveError}
+        {preferences.readError && <button className="text-button" type="button" onClick={preferences.retry}>다시 불러오기</button>}
+      </div>}
       {selected && history?.goal && <GoalIndicator key={"goal:" + selected.id} goal={history.goal}
-        thread={selected.id} account={account} canControl={!!history.webOnly && !isArchived}
+        thread={selected.id} account={account} canControl={!!history.webOnly && !isArchived && settingsLoaded && !preferences.saving}
         online={access.online} switchAccount={switchAccount} onChanged={() => void chatState.refresh()} />}
       {!dialog&&error&&<div role="alert" className="banner error-banner">{error}</div>}{notice&&<div role="status" className="banner notice-banner">{notice}<button aria-label="알림 닫기" onClick={()=>setNotice("")}>×</button></div>}
       <div className="message-pane">
@@ -511,7 +520,7 @@ export function App() {
         key={chat.id}
         assigned={!!assigned} admin={access.admin}
         chat={chat}
-        online={access.online && settingsLoaded}
+        online={canEditSettings}
         account={account}
         accountAvailable={accountAvailable}
         webOnly={data.webOnly === true || history?.webOnly === true}
@@ -570,7 +579,7 @@ export function App() {
       void catalogState.refresh();
     }} /> : dialog?.kind === "settings" ? <WorkspaceSettings assigned={!!assigned} admin={access.admin} theme={theme} onTheme={setTheme}
       thread={selected?.id} accounts={accounts} onClose={() => setDialog(null)}
-      chatDefaults={{ values: defaults, available: access.online && settingsLoaded, error: data.chatDefaultsError, defaultLabel }}
+      chatDefaults={{ values: defaults, available: access.online && defaultsLoaded, error: data.chatDefaultsError, defaultLabel }}
       shortcuts={{
         bindings: shortcuts, models: modelState.models, modelsLoading: modelState.loading,
         modelError: modelState.error, retryModels: modelState.retry, onSave: setShortcuts,

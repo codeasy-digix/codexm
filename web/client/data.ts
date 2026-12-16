@@ -3,6 +3,7 @@ import { Accounts } from "meteor/accounts-base";
 import { Tracker } from "meteor/tracker";
 import { useSyncExternalStore } from "react";
 import type { Data } from "../imports/contracts/types";
+import type { ChatSettings } from "../imports/contracts/chat-settings";
 import type { MemberAppearance } from "../imports/contracts/web";
 import { forgetBrowserHistory } from "../imports/ui/browser-history";
 import { currentSubscription, restoreCurrentPushSubscription } from "./push";
@@ -65,6 +66,28 @@ export function watchChatHistory(thread: string, changed: () => void, appearance
   });
   return () => {
     if (historyListeners.get(thread) === listener) historyListeners.delete(thread);
+    subscription.stop();
+  };
+}
+
+const chatSettingsListeners = new Map<string, (values: ChatSettings) => void>();
+(Meteor as any).connection.registerStoreClient("codexm_chat_settings", {
+  update(message: Data) {
+    if (message.msg === "added" || message.msg === "changed") {
+      chatSettingsListeners.get(message.id)?.(message.fields.values);
+    }
+  },
+  saveOriginals() {},
+  retrieveOriginals() { return new Map(); },
+});
+export function watchChatSettings(principal: string, thread: string, changed: (values: ChatSettings) => void, failed: () => void) {
+  const id = `${principal}:${thread}`;
+  chatSettingsListeners.set(id, changed);
+  const subscription = Meteor.subscribe("codexm.chatSettings", thread, {
+    onStop(error: unknown) { if (error && chatSettingsListeners.get(id) === changed) failed(); },
+  });
+  return () => {
+    if (chatSettingsListeners.get(id) === changed) chatSettingsListeners.delete(id);
     subscription.stop();
   };
 }

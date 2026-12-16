@@ -245,6 +245,22 @@ test("an assigned login opens one existing native chat and can work only there",
       });
     }), data.archived);
     expect(deniedWatch).toBe("chat_not_found");
+    const settingsDenied = await page.evaluate(thread => new Promise(resolve => {
+      const sub = (window as any).Meteor.subscribe("codexm.chatSettings", thread, {
+        onReady() { sub.stop(); resolve("ready"); },
+        onStop(error: any) { resolve(error?.error); },
+      });
+    }), data.archived);
+    expect(settingsDenied).toBe("chat_not_found");
+    for (const [thread, patch, code] of [
+      [data.archived, { effort: "high" }, "chat_not_found"],
+      [data.catchup, { account: "second-browser-login" }, "forbidden"],
+    ] as const) {
+      const denied = await page.evaluate(({ thread, patch }) => new Promise(resolve => (window as any).Meteor.apply(
+        "codexm.saveChatSettings", [thread, patch], { noRetry: true }, (error: any) => resolve(error?.error))),
+      { thread, patch });
+      expect(denied).toBe(code);
+    }
     const request_id = "assigned-receipt-verification";
     expect((await call(page, "web.sendStatus", { thread_id: data.catchup, request_id })).result?.status).toBe("unknown");
     expect((await call(page, "web.sendStatus", { thread_id: data.archived, request_id })).code).toBe("chat_not_found");

@@ -1270,7 +1270,7 @@ test("exit from the browser waits for the GUI release receipt", async ({ page })
   await expect(page.getByText("이 채팅의 실행을 종료했습니다. 이제 보관하거나 다시 열 수 있습니다.")).toBeVisible();
 });
 
-test("account and model changes preserve effort and bulk settings apply to every chat", async ({ browser, page }) => {
+test("chat settings sync across browser sessions while bulk settings apply to every chat", async ({ browser, page }) => {
   test.setTimeout(90_000);
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   const another = await browser.newContext();
@@ -1295,6 +1295,12 @@ test("account and model changes preserve effort and bulk settings apply to every
   }
   try {
     const other = await another.newPage();
+    await page.addInitScript(thread => {
+      const key = `codexm.chat-settings.owner.${thread}`;
+      if (localStorage.getItem(key) === null) {
+        localStorage.setItem(key, JSON.stringify({ effort: { value: "high", revision: 0 } }));
+      }
+    }, config.thread);
     await login(page, config.thread);
     await login(other, config.second);
     const models = await page.evaluate(() => new Promise<ChatModel[]>((resolve, reject) =>
@@ -1305,7 +1311,7 @@ test("account and model changes preserve effort and bulk settings apply to every
     expect(capable).toBeDefined();
     expect(alternative).toBeDefined();
     await model(page).selectOption(capable!.model);
-    await effort(page).selectOption("high");
+    await expect(effort(page)).toHaveValue("high");
     await fast(page).click();
     await account(page).selectOption("second-browser-login");
     await expect(effort(page)).toHaveValue("high");
@@ -1316,6 +1322,27 @@ test("account and model changes preserve effort and bulk settings apply to every
     await model(other).selectOption(capable!.model);
     await effort(other).selectOption("high");
     await fast(other).click();
+
+    const sameChat = await another.newPage();
+    await sameChat.addInitScript(thread => {
+      localStorage.setItem(`codexm.chat-settings.owner.${thread}`, JSON.stringify({
+        account: { value: "first-browser-login", revision: 0 },
+        effort: { value: "medium", revision: 0 },
+      }));
+    }, config.thread);
+    await sameChat.goto(url + "/chat/" + config.thread);
+    await expect(account(sameChat)).toHaveValue("second-browser-login");
+    await expect(model(sameChat)).toHaveValue(alternative!.model);
+    await expect(effort(sameChat)).toHaveValue("high");
+    await expect(fast(sameChat)).toHaveAttribute("aria-pressed", String(alternative!.fast === true));
+    await effort(sameChat).selectOption("medium");
+    await expect(effort(page)).toHaveValue("medium");
+    await expect(effort(other)).toHaveValue("high");
+    await sameChat.reload();
+    await expect(effort(sameChat)).toHaveValue("medium");
+    await effort(sameChat).selectOption("high");
+    await expect(effort(page)).toHaveValue("high");
+    await sameChat.close();
 
     let dialog = await defaults();
     await expect(dialog.locator("option").filter({ hasText: /^(?:유지|채팅별)/ })).toHaveCount(0);
