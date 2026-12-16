@@ -113,10 +113,19 @@ test("native workspace catalog, selection, drafts and goals survive browser navi
   expect(outOfRange.status()).toBe(416);
   expect(outOfRange.headers()["content-range"]).toBe(`bytes */${original.length}`);
 
-  const [report] = await Promise.all([
-    page.waitForEvent("download"), page.getByRole("link", { name: "./plain-report.txt", exact: true }).click(),
-  ]);
+  const reportLink = page.getByRole("link", { name: "./plain-report.txt", exact: true });
+  const reportURL = new URL((await reportLink.getAttribute("href"))!, url!).href;
+  const reportPath = join(f.home, "plain-report.txt");
+  const finalized = "Fixture report finalized after the link was displayed.\n";
+  writeFileSync(reportPath, finalized);
+  const firstRead = await page.request.get(reportURL);
+  expect(firstRead.status()).toBe(200);
+  expect(await firstRead.text()).toBe(finalized);
+  const [report] = await Promise.all([page.waitForEvent("download"), reportLink.click()]);
   expect(report.suggestedFilename()).toBe("plain-report.txt");
+  expect(readFileSync((await report.path())!, "utf8")).toBe(finalized);
+  writeFileSync(reportPath, "A later revision of the file.\n");
+  expect(await (await page.request.get(reportURL)).text()).toBe(finalized);
   await page.getByRole("button", { name: "채팅 메뉴" }).click();
   await page.getByRole("menuitem", { name: "채팅 파일" }).click();
   const files = page.getByRole("dialog", { name: "채팅 파일" });

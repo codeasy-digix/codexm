@@ -147,6 +147,9 @@ func TestWebArtifactsDiscoverNativeMessageFiles(t *testing.T) {
 	if err != nil || len(files) != len(turn.Artifacts) {
 		t.Fatal("artifact registry was not saved", err)
 	}
+	// The user can first see the link while the original is still being prepared.
+	finalDocument := []byte("report finalized after the link was displayed")
+	write(document, finalDocument)
 	for i, file := range files {
 		if strings.Contains(file.Name, "other") || file.Name == "linked.png" || file.Name == ".env" {
 			t.Fatal("out-of-scope artifact was registered", file.Name)
@@ -158,11 +161,19 @@ func TestWebArtifactsDiscoverNativeMessageFiles(t *testing.T) {
 			t.Fatal("history read copied a file before the first view")
 		}
 		root := batch.root(file.Source, file.Path)
-		if err := materializeArtifact(ctx, state, root, files, i); err != nil {
+		if err := registerArtifact(ctx, state, root, file.Source, file.Path, &files); err != nil {
 			t.Fatal(err)
 		}
-		if snapshot, err := os.ReadFile(filepath.Join(state, file.snapshot())); err != nil || len(snapshot) != int(file.Size) {
+		resolved := files[i]
+		if resolved.ID != file.ID || resolved.Deferred {
+			t.Fatal("materializing a file changed its link or failed to pin a snapshot", resolved)
+		}
+		snapshot, err := os.ReadFile(filepath.Join(state, resolved.snapshot()))
+		if err != nil || len(snapshot) != int(resolved.Size) {
 			t.Fatal("download snapshot does not match the registered size", err)
+		}
+		if file.ID == turn.FileRefs[document] && (!bytes.Equal(snapshot, finalDocument) || resolved.Version == file.Version) {
+			t.Fatal("the existing report link did not capture the finalized file")
 		}
 	}
 }

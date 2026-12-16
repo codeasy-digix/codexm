@@ -250,25 +250,6 @@ func scanVisualizations(ctx context.Context, root, thread string, visit func(str
 	}
 }
 
-// A discovered path is checked and indexed during history reads. Copy its
-// bytes only when a browser requests it. Reopening must match the observed file.
-func materializeArtifact(ctx context.Context, dir, root string, files []storedArtifact, index int) error {
-	entry := files[index]
-	file, info, err := openArtifactSource(root, entry.Path)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	if artifactVersion(info) != entry.Version {
-		return errors.New("등록한 파일이 변경되었습니다.")
-	}
-	if err := writeArtifactSnapshot(ctx, dir, file, entry); err != nil {
-		return err
-	}
-	files[index].Deferred = false
-	return saveArtifacts(dir, files)
-}
-
 func (w *WebChat) artifacts(ctx context.Context, method string, p webParams) (any, error) {
 	if !threadID.MatchString(p.Thread) {
 		return nil, errors.New("파일이 속한 채팅을 확인할 수 없습니다.")
@@ -337,7 +318,9 @@ func (w *WebChat) artifacts(ctx context.Context, method string, p webParams) (an
 			if file.ID == p.Artifact && artifactID.MatchString(file.Version) && assignedProject(ctx).permitsArtifact(file, entry.Cwd) {
 				if file.Deferred {
 					root := batch.root(file.Source, file.Path)
-					if root == "" || materializeArtifact(ctx, dir, root, batch.files, index) != nil {
+					// The link identifies the registered path. Its first download
+					// may follow a save or replacement at that same path.
+					if root == "" || registerArtifact(ctx, dir, root, file.Source, file.Path, &batch.files) != nil {
 						return nil, nil
 					}
 				}
