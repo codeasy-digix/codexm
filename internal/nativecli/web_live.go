@@ -18,6 +18,7 @@ type webActivity struct {
 }
 
 type webLiveItem struct {
+	webMessageTimes
 	ID           string           `json:"id"`
 	Type         string           `json:"type,omitempty"`
 	Phase        string           `json:"phase,omitempty"`
@@ -95,6 +96,7 @@ func (c *webConnection) observeLiveEvent(event cr.Message) {
 		return
 	}
 	var p struct {
+		webMessageTimes
 		ThreadID string
 		TurnID   string
 		ItemID   string
@@ -108,6 +110,7 @@ func (c *webConnection) observeLiveEvent(event cr.Message) {
 			Status string
 		}
 		Item struct {
+			webMessageTimes
 			ID         string
 			ClientID   string
 			Type       string
@@ -214,8 +217,10 @@ func (c *webConnection) observeLiveEvent(event cr.Message) {
 			body = p.Item.Review
 		}
 		item := webLiveItem{ID: p.Item.ID, Type: p.Item.Type, Phase: p.Item.Phase, Text: limitLiveText(body), Streaming: event.Method == "item/started",
-			MemberAuthor: entry.author, AuthorKnown: entry.authorKnown}
+			MemberAuthor: entry.author, AuthorKnown: entry.authorKnown,
+			webMessageTimes: p.Item.webMessageTimes.withFallback(p.webMessageTimes)}
 		if index >= 0 {
+			item.webMessageTimes = item.webMessageTimes.withFallback(entry.turn.Items[index].webMessageTimes)
 			item.MemberAuthor, item.AuthorKnown = entry.turn.Items[index].MemberAuthor, entry.turn.Items[index].AuthorKnown
 			entry.turn.Items[index] = item
 		} else if len(entry.turn.Items) < 12 {

@@ -28,7 +28,8 @@ func readWebCommentary(ctx context.Context, home, thread string, turns []string)
 	for _, turn := range turns {
 		args = append(args, turn)
 	}
-	query := `SELECT turn_id, item_id, substr(json_extract(item_json, '$.text'), 1, 16384)
+	query := `SELECT turn_id, item_id, substr(json_extract(item_json, '$.text'), 1, 16384),
+			COALESCE(NULLIF(json_extract(item_json, '$.startedAtMs'), 0), created_at_ms)
 		FROM thread_items
 		WHERE thread_id = ? AND turn_id IN (` + strings.Repeat("?,", len(turns)-1) + `?)
 			AND item_type = 'agentMessage'
@@ -45,7 +46,7 @@ func readWebCommentary(ctx context.Context, home, thread string, turns []string)
 	for rows.Next() {
 		var turn string
 		item := webLiveItem{Phase: "commentary"}
-		if err := rows.Scan(&turn, &item.ID, &item.Text); err != nil {
+		if err := rows.Scan(&turn, &item.ID, &item.Text, &item.StartedAtMS); err != nil {
 			return nil, err
 		}
 		if item.ID != "" && item.Text != "" {

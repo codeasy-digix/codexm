@@ -144,7 +144,10 @@ button:hover { background: var(--hover); }
 }
 .user-message { flex-direction: column; align-items: flex-end; }
 .user-message p { background: var(--message-bg); border: 1px solid var(--message-line); border-radius: 16px 16px 5px 16px; }
-.user-message .message-exports { justify-content: flex-end; margin-top: 4px; }
+.user-message-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 4px; max-width: 100%; }
+.user-message-footer .message-exports { justify-content: flex-end; margin-top: 0; }
+.message-time { color: var(--muted); font-size: 11px; line-height: 1.4; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.assistant-message .message-time { display: block; margin-top: 4px; }
 .member-message {
   background: color-mix(in srgb, var(--member-color) 22%, var(--panel));
   border: 1px solid color-mix(in srgb, var(--member-color) 36%, var(--line));

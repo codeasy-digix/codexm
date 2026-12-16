@@ -122,7 +122,7 @@ func webHistoryRevision(home string, entry catalog.Entry, projection string) str
 	if rollout == "" && projection == "" {
 		return ""
 	}
-	key := fmt.Sprintf("commands-v1\x00%s\x00%s\x00%t:%d\x00%s:%s", home, entry.ID, entry.Archived, entry.ModifiedAt, rollout, projection)
+	key := fmt.Sprintf("message-times-v1\x00%s\x00%s\x00%t:%d\x00%s:%s", home, entry.ID, entry.Archived, entry.ModifiedAt, rollout, projection)
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
 }
 
@@ -425,7 +425,10 @@ func webTurnMessages(ctx context.Context, c *webConnection, thread, turn string)
 	seen := map[string]bool{}
 	for {
 		var page struct {
-			Data       []struct{ Item json.RawMessage }
+			Data []struct {
+				Item json.RawMessage
+				webMessageTimes
+			}
 			NextCursor string
 		}
 		if err := c.client.Call(ctx, "thread/items/list", args, &page); err != nil {
@@ -436,16 +439,18 @@ func webTurnMessages(ctx context.Context, c *webConnection, thread, turn string)
 				Type       string
 				ClientID   string
 				Moderation *struct{ Moderated bool }
+				webMessageTimes
 			}
 			if err := json.Unmarshal(entry.Item, &item); err != nil {
 				return nil, err
 			}
 			if item.Type == "userMessage" {
-				messages = append(messages, attributeWebMessage(c.stateDir, thread, item.ClientID, entry.Item))
+				raw := projectWebMessageTimes(entry.Item, item.webMessageTimes, entry.webMessageTimes)
+				messages = append(messages, attributeWebMessage(c.stateDir, thread, item.ClientID, raw))
 			} else if item.Type == "agentMessage" && (item.Moderation == nil || !item.Moderation.Moderated) ||
 				item.Type == "plan" || item.Type == "exitedReviewMode" || item.Type == "contextCompaction" ||
 				webArtifactMessageType(entry.Item, item.Type) {
-				messages = append(messages, entry.Item)
+				messages = append(messages, projectWebMessageTimes(entry.Item, item.webMessageTimes, entry.webMessageTimes))
 			}
 		}
 		if page.NextCursor == "" {

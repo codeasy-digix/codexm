@@ -86,10 +86,11 @@ test("older pages preserve current turns while live refresh replaces their conte
 
 test("live reply replaces a preview by item ID, then yields to stored completion", () => {
   const user = { id: "user", type: "userMessage" };
-  const reply = { id: "agent", type: "agentMessage", text: "First" };
+  const reply = { id: "agent", type: "agentMessage", text: "First", startedAtMs: 1795010000123 };
   const active = { id: "turn", status: "inProgress", items: [user, reply] };
   const live = { id: "turn", status: "inProgress", items: [{ id: "agent", text: "First fragment", streaming: true }] };
   assert.deepEqual(mergeLiveTurn([active], live)[0].items.map(item => item.text), [undefined, "First fragment"]);
+  assert.equal(mergeLiveTurn([active], live)[0].items[1].startedAtMs, reply.startedAtMs);
   const complete = { ...active, status: "completed", items: [user, { ...reply, text: "Complete" }] };
   assert.deepEqual(mergeLiveTurn([complete], live), [complete]);
   const note = { id: "progress", phase: "commentary", text: "Checking the queue", streaming: false };

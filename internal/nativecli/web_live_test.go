@@ -23,21 +23,48 @@ func TestWebLivePreviewTracksOnlyTheCurrentAgentMessage(t *testing.T) {
 	if c.live[id].turn.Items == nil {
 		t.Fatal("starting a turn must produce an empty JSON item array")
 	}
-	event("item/started", map[string]any{"turnId": "turn-a", "item": map[string]string{"id": "item-a", "type": "agentMessage"}})
+	const startedAt = int64(1795010000123)
+	const completedAt = int64(1795010002499)
+	event("item/started", map[string]any{"turnId": "turn-a", "startedAtMs": startedAt,
+		"item": map[string]string{"id": "item-a", "type": "agentMessage"}})
 	event("item/agentMessage/delta", map[string]any{"turnId": "turn-a", "itemId": "item-a", "delta": "First fragment"})
 	event("item/agentMessage/delta", map[string]any{"turnId": "old-turn", "itemId": "item-a", "delta": "stale"})
 	entry := c.live[id]
 	if len(entry.turn.Items) != 1 || entry.turn.Items[0].Text != "First fragment" || !entry.turn.Items[0].Streaming {
 		t.Fatal(entry.turn)
 	}
+	if entry.turn.Items[0].StartedAtMS != startedAt {
+		t.Fatal("streaming reply lost its native start time")
+	}
 	event("thread/status/changed", map[string]any{"status": map[string]any{"type": "active", "activeFlags": []string{"waitingOnApproval"}}})
 	if entry.activity.State != "waiting" {
 		t.Fatal(entry.activity)
 	}
-	event("item/completed", map[string]any{"turnId": "turn-a", "item": map[string]string{"id": "item-a", "type": "agentMessage", "text": "Final text"}})
+	event("item/completed", map[string]any{"turnId": "turn-a", "completedAtMs": completedAt,
+		"item": map[string]string{"id": "item-a", "type": "agentMessage", "text": "Final text"}})
 	event("turn/completed", map[string]any{"turn": map[string]string{"id": "turn-a", "status": "completed"}})
 	if entry.turn.Items[0].Text != "Final text" || entry.turn.Items[0].Streaming || entry.activity.State != "idle" {
 		t.Fatal(entry)
+	}
+	if entry.turn.Items[0].webMessageTimes != (webMessageTimes{StartedAtMS: startedAt, CompletedAtMS: completedAt}) {
+		t.Fatal("reply completion did not preserve the recorded start and finish")
+	}
+}
+
+func TestWebMessageTimesFillMissingItemFieldsFromTheNativeEntry(t *testing.T) {
+	raw := json.RawMessage(`{"id":"item-a","text":"example","startedAtMs":1795010000123,"counter":9007199254740993}`)
+	got := projectWebMessageTimes(raw, webMessageTimes{StartedAtMS: 1795010000123},
+		webMessageTimes{StartedAtMS: 1795010001111, CompletedAtMS: 1795010002499})
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(got, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["startedAtMs"]) != "1795010000123" || string(fields["completedAtMs"]) != "1795010002499" ||
+		string(fields["counter"]) != "9007199254740993" {
+		t.Fatal(string(got))
+	}
+	if string(projectWebMessageTimes(raw, webMessageTimes{}, webMessageTimes{})) != string(raw) {
+		t.Fatal("an item without additional timing data should be preserved")
 	}
 }
 

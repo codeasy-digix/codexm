@@ -58,7 +58,8 @@ export type MemberAppearance = { colors: Record<string, string>; legacy: Record<
 export const defaultMemberColor = "#f3a45f";
 export const emptyMemberAppearance: MemberAppearance = { colors: {}, legacy: {} };
 
-export type ChatItem = { id: string; type: string; text?: string; phase?: string; artifactIds?: string[];
+type MessageTimes = { startedAtMs?: number | null; completedAtMs?: number | null };
+export type ChatItem = MessageTimes & { id: string; type: string; text?: string; phase?: string; artifactIds?: string[];
   memberAuthor?: MemberAuthor; authorKnown?: boolean;
   content?: Array<{ type: string; text?: string; path?: string; url?: string; artifactId?: string; [key: string]: unknown }>; [key: string]: unknown };
 export type InputPosition = { itemId: string; at: number };
@@ -177,7 +178,7 @@ export type ChatActivity = {
 export type LiveTurn = {
   id: string;
   status: string;
-  items: Array<{ id: string; type?: string; phase?: string; text: string; streaming: boolean;
+  items: Array<MessageTimes & { id: string; type?: string; phase?: string; text: string; streaming: boolean;
     memberAuthor?: MemberAuthor; authorKnown?: boolean }>;
 };
 export type ChatActivitySnapshot = {
@@ -202,7 +203,11 @@ export function mergeLiveTurn(turns: ChatTurn[], live?: LiveTurn): ChatTurn[] {
     if (!items.has(item.id) && saved?.items.some(other =>
       other.type === "agentMessage" && other.phase === item.phase && other.text === item.text
     )) continue;
-    items.set(item.id, { ...item, type: item.type ?? "agentMessage", streaming: !finished && item.streaming });
+    const previous = items.get(item.id);
+    const merged: ChatItem = { ...item, type: item.type ?? "agentMessage", streaming: !finished && item.streaming };
+    if (merged.startedAtMs == null && previous?.startedAtMs != null) merged.startedAtMs = previous.startedAtMs;
+    if (merged.completedAtMs == null && previous?.completedAtMs != null) merged.completedAtMs = previous.completedAtMs;
+    items.set(item.id, merged);
   }
   if (finished && items.size === saved.items.length) return turns;
   const updated: ChatTurn = { ...saved, id: live.id, status: finished ? saved.status : live.status, items: [...items.values()] };

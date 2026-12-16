@@ -151,8 +151,18 @@ function MemberBadge({ author, color, thread, admin }: MemberLabel) {
   </div>;
 }
 
-function UserMessage({ thread, id, title, text, attachments, member }: {
-  thread: string; id: string; title: string; text: string; attachments?: React.ReactNode[]; member?: MemberLabel;
+const messageClock = new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const fullMessageTime = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "medium", hourCycle: "h23" });
+
+function MessageTime({ at }: { at?: number | null }) {
+  if (!at || at < 0) return null;
+  const date = new Date(at);
+  if (!Number.isFinite(date.getTime())) return null;
+  return <time className="message-time" dateTime={date.toISOString()} title={fullMessageTime.format(date)}>{messageClock.format(date)}</time>;
+}
+
+function UserMessage({ thread, id, title, text, at, attachments, member }: {
+  thread: string; id: string; title: string; text: string; at?: number | null; attachments?: React.ReactNode[]; member?: MemberLabel;
 }) {
   const content = <>{(text || !attachments?.length) && <p>{text}</p>}{attachments}</>;
   return <div className={`user-message${attachments?.length && !member ? " attached-message" : ""}`}>
@@ -161,7 +171,10 @@ function UserMessage({ thread, id, title, text, attachments, member }: {
       {content}
       <MemberBadge {...member} />
     </div> : content}
-    {text.trim() && <MessageExports thread={thread} id={id} title={title} text={text} kind="question" />}
+    {(at || text.trim()) && <div className="user-message-footer">
+      {text.trim() && <MessageExports thread={thread} id={id} title={title} text={text} kind="question" />}
+      <MessageTime at={at} />
+    </div>}
   </div>;
 }
 
@@ -367,7 +380,7 @@ export function ChatMessages({thread,title,turns,account,external,liveTurnId,rel
   return <div className="turns">{turns.map(turn => <MessageTurn key={turn.id} turn={turn} thread={thread} title={title}
     account={account} external={external} current={turn.id === liveTurnId} media={media} inputs={relayedByTurn.get(turn.id)}
     appearance={appearance} admin={admin} />)}
-    {after.map(input => <UserMessage key={input.id} thread={thread} id={input.id} title={title} text={input.text} />)}</div>;
+    {after.map(input => <UserMessage key={input.id} thread={thread} id={input.id} title={title} text={input.text} at={input.sentAt} />)}</div>;
 }
 
 const emptyInputs: RelayedInput[] = [];
@@ -384,7 +397,7 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, ex
       if (input.afterItemId && input.observedTurnId === turn.id) {
         inputAfter[input.id] = { itemId: input.afterItemId, at: input.acceptedAt };
       }
-      return { id: input.id, type: "userMessage", content: [{ type: "text", text: input.text }] };
+      return { id: input.id, type: "userMessage", startedAtMs: input.sentAt, content: [{ type: "text", text: input.text }] };
     });
     const firstReply = native.findIndex(item => item.type !== "userMessage");
     const insertInputs = firstReply < 0 ? native.length : firstReply;
@@ -395,6 +408,7 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, ex
     const attributed = attributedTurnItems(messages, appearance.legacy);
     const render = ({ item, author }: typeof attributed[number]) => {
       const member = author && { author, color: appearance.colors[author.id] ?? defaultMemberColor, thread, admin };
+      const at = item.startedAtMs || item.completedAtMs || inputAfter[item.id]?.at;
       if (item.type === "userMessage") {
         const attachments = new Map<number, React.ReactNode>();
         for (const [index, part] of (item.content ?? []).entries()) {
@@ -408,7 +422,7 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, ex
         }
         const content = attachments.size ? item.content?.filter((_part, i) => !attachments.has(i)) : item.content;
         const text = displayNativeInput(inputText(content));
-        return <UserMessage key={item.id} thread={thread} id={item.id} title={title} text={text}
+        return <UserMessage key={item.id} thread={thread} id={item.id} title={title} text={text} at={at}
           attachments={attachments.size ? [...attachments.values()] : undefined} member={member} />;
       }
       if (item.type === "contextCompaction") {
@@ -423,6 +437,7 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, ex
           ? output.map(file => <FileLink key={file.id} thread={thread} file={file} preview />)
           : <small className="muted">첨부 파일 · 원본을 확인할 수 없습니다.</small>}
           {member && <MemberBadge {...member} />}
+          <MessageTime at={at} />
         </div>;
       }
       const label = item.type === "plan" ? "계획" : item.type === "exitedReviewMode" ? "리뷰 결과" : "";
@@ -433,6 +448,7 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, ex
         {label && <strong className="chat-command-result">{label}</strong>}
         <MessageMarkdown body={body} media={media} />
         {member && <MemberBadge {...member} />}
+        <MessageTime at={at} />
       </div>;
     };
     const limit = 24;

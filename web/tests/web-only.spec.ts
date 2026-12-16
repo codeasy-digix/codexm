@@ -43,6 +43,11 @@ test("the mobile copy button puts the full Markdown export on the clipboard", as
     const page = await context.newPage();
     await openFixture(page, url + "/chat/" + thread);
     const turn = page.locator("article.turn").filter({ has: page.getByText("페이지 이력 26", { exact: true }) });
+    const recordedTime = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/;
+    for (const message of [turn.locator(".user-message"), turn.locator(".assistant-message.markdown").last()]) {
+      await expect(message.locator("time")).toHaveAttribute("datetime", recordedTime);
+      await expect(message.locator("time")).toHaveText(/^\d\d:\d\d$/);
+    }
     const markdownFile = page.waitForEvent("download");
     await turn.getByRole("button", { name: "답변 Markdown 다운로드", exact: true }).tap();
     const markdownPath = testInfo.outputPath("clipboard-comparison.md");
@@ -982,7 +987,8 @@ test("immediate instructions appear below the in-progress reply and keep their o
   await run.click();
   await expect(stop).toBeEnabled();
   const reply = "완료 전에도 보이는 답변";
-  const messages = page.locator(".turn").last().locator(".user-message p, .live-message");
+  const turn = page.locator(".turn").last();
+  const messages = turn.locator(".user-message p, .live-message > p");
   await expect(messages).toHaveText([initial, reply]);
   const followUp = "응답이 작성되는 중에 보낸 추가 지시";
   await input.fill(followUp);
@@ -994,10 +1000,17 @@ test("immediate instructions appear below the in-progress reply and keep their o
   const message = page.locator(".user-message").getByText(goal, { exact: true });
   await expect(message).toHaveCount(1);
   await expect(messages).toHaveText([initial, reply, followUp, goal]);
+  const times = turn.locator(".user-message time");
+  await expect(times).toHaveCount(3);
+  const recorded = await times.evaluateAll(nodes => nodes.map(node => node.getAttribute("datetime")));
+  expect(recorded.every(value => value && Number.isFinite(Date.parse(value)))).toBe(true);
+  expect(Date.parse(recorded[0]!)).toBeLessThanOrEqual(Date.parse(recorded[1]!));
+  await expect(turn.locator(".live-message time")).toHaveText(/^\d\d:\d\d$/);
   await expect(stop).toBeEnabled();
   await page.reload();
   await expect(message).toHaveCount(1);
   await expect(messages).toHaveText([initial, reply, followUp, goal]);
+  await expect.poll(() => times.evaluateAll(nodes => nodes.map(node => node.getAttribute("datetime")))).toEqual(recorded);
   await expect(stop).toBeEnabled();
   await stop.click();
   await expect(stop).toHaveCount(0);
