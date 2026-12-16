@@ -35,6 +35,38 @@ async function openFixture(page: Page, address = url!) {
   await page.goto(address);
 }
 
+test("the mobile copy button puts the full Markdown export on the clipboard", async ({ browser }, testInfo) => {
+  const { thread } = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const context = await browser.newContext(devices["iPhone 15"]);
+  try {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: url! });
+    const page = await context.newPage();
+    await openFixture(page, url + "/chat/" + thread);
+    const turn = page.locator("article.turn").filter({ has: page.getByText("페이지 이력 26", { exact: true }) });
+    const markdownFile = page.waitForEvent("download");
+    await turn.getByRole("button", { name: "답변 Markdown 다운로드", exact: true }).tap();
+    const markdownPath = testInfo.outputPath("clipboard-comparison.md");
+    await (await markdownFile).saveAs(markdownPath);
+    const expected = readFileSync(markdownPath, "utf8");
+    expect(expected).toContain("| 항목 | 표시 위치 |");
+    expect(expected).toContain("```rust");
+
+    const copy = turn.getByRole("button", { name: "답변 Markdown 복사", exact: true });
+    await copy.tap();
+    await expect(copy).toHaveText("복사 완료");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
+
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async () => { throw new DOMException("Denied by the browser", "NotAllowedError"); };
+    });
+    await copy.tap();
+    await expect(turn.getByRole("alert")).toHaveText("클립보드에 복사하지 못했습니다.");
+    await expect(copy).toHaveText("MD 복사");
+  } finally {
+    await context.close();
+  }
+});
+
 test("a lost send acknowledgement recovers the draft from its receipt without resending", async ({ page }) => {
   test.setTimeout(100_000);
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
