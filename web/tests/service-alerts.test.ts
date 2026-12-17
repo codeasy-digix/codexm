@@ -99,3 +99,16 @@ test("database reads retry transient connection failures once and surface other 
   await assert.rejects(retryErrorDbRead(async () => { reads++; throw denied; }, signal, wait), denied);
   assert.deepEqual([reads, waits], [1, 0]);
 });
+
+test("a closed or not yet connected topology retries once unless shutting down", async () => {
+  for (const name of ["MongoTopologyClosedError", "MongoNotConnectedError"]) {
+    const controller = new AbortController();
+    const error = Object.assign(new Error("relay not ready"), { name });
+    let reads = 0;
+    const read = async () => { if (++reads === 1) throw error; return "ok"; };
+    assert.equal(await retryErrorDbRead(read, controller.signal, async () => {}), "ok");
+    reads = 0;
+    await assert.rejects(retryErrorDbRead(read, controller.signal, async () => controller.abort()), { name: "AbortError" });
+    assert.equal(reads, 1);
+  }
+});

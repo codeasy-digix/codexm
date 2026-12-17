@@ -30,6 +30,7 @@ const unexpectedTypes = new Set(["TypeError", "RangeError", "ReferenceError", "S
 const mongoTypes = new Set(["MongoNetworkError", "MongoNetworkTimeoutError", "MongoServerSelectionError"]);
 const runtimeSources = new Set(["server.fatal", "server.promise", "server.meteor"]);
 const workerSources = new Set(["llm.queue.worker", "llm.queue.recovery", "llm.webhook.worker", "llm.webhook.recovery"]);
+const retryableReads = new Set([...mongoTypes, "MongoTopologyClosedError", "MongoNotConnectedError"]);
 const protocolFailure = /^(?:server\.http|llm\.job\.(?:chat|audio_transcription))\.(5\d\d)$/;
 const requestFailure = /^(?:server\.http|llm\.job\.(?:chat|audio_transcription))\.[14]\d\d$/;
 
@@ -118,7 +119,7 @@ export async function retryErrorDbRead<T>(read: () => Promise<T>, signal: AbortS
   signal.throwIfAborted();
   try { return await read(); }
   catch (error) {
-    if (signal.aborted || !(error instanceof Error) || !mongoTypes.has(error.name)) throw error;
+    if (signal.aborted || !(error instanceof Error) || !retryableReads.has(error.name)) throw error;
     await waitForReconnect(signal);
     signal.throwIfAborted();
     return read();

@@ -1,9 +1,9 @@
-import { execFileSync } from "node:child_process";
+import { activePush } from "./active-push.ts";
 import { lstatSync, mkdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { MongoClient } from "mongodb";
-import { ownerServicePush, privateJSON, savePrivate } from "../server/push.ts";
+import { privateJSON, savePrivate } from "../server/push.ts";
 import {
   collectEventAlerts, eventWindowMs, newAlertState, observeHealth, probeService, retryErrorDbRead,
   type AlertState, type ServiceAlert, type StoredError,
@@ -27,16 +27,6 @@ function settings(file: string): Config {
   return config;
 }
 
-function activePush(config: Config) {
-  const status = JSON.parse(execFileSync(config.codexmBinary, ["web", "status"], {
-    encoding: "utf8", timeout: 3000, maxBuffer: 16 * 1024, stdio: ["ignore", "pipe", "ignore"],
-  })) as { running?: boolean; state?: string; url?: string };
-  if (!status.running || typeof status.state !== "string" || !isAbsolute(status.state) || typeof status.url !== "string") {
-    throw new Error("Active CodexM web instance unavailable");
-  }
-  return ownerServicePush(status.state, status.url);
-}
-
 function readDbUri(filename: string) {
   const stat = lstatSync(filename);
   if (!stat.isFile() || stat.mode & 0o077 || stat.size < 1 || stat.size > 4096) {
@@ -50,7 +40,7 @@ async function main() {
   if (!file || !["serve", "check", "test"].includes(mode)) throw new Error("Expected serve, check or test and a config file");
   const config = settings(file);
   if (mode === "test") {
-    const result = await activePush(config).send({ title: "[테스트] 서버 오류 알림", body: "Paperbook과 LLM API의 CodexM 푸시 연결을 확인했습니다.", test: true });
+    const result = await activePush(config.codexmBinary).send({ title: "[테스트] 서버 오류 알림", body: "Paperbook과 LLM API의 CodexM 푸시 연결을 확인했습니다.", test: true });
     console.log(JSON.stringify({ test: "server-alerts", ...result }));
     if (!result.devices || result.accepted !== result.devices) process.exitCode = 1;
     return;
@@ -61,7 +51,7 @@ async function main() {
   const collection = client.db("errors").collection<StoredError>("events");
   const controller = new AbortController();
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => controller.abort());
-  const readEvents = (activeSince: number, now: number) => retryErrorDbRead(() => collection.find({
+  const queryEvents = (activeSince: number, now: number) => collection.find({
     service: { $in: ["paperbook", "llmapi"] }, origin: "server", severity: "error",
     occurredAt: { $gte: new Date(Math.max(activeSince, now - eventWindowMs)), $lte: new Date(now) },
     $or: [{ source: sources }, { type: { $in: [
@@ -71,10 +61,16 @@ async function main() {
   }, {
     projection: { _id: 0, service: 1, origin: 1, severity: 1, source: 1, occurredAt: 1, type: 1, code: 1, fingerprint: 1 },
     maxTimeMS: 3000, signal: controller.signal,
-  }).sort({ occurredAt: -1 }).limit(512).toArray(), controller.signal);
+  }).sort({ occurredAt: -1 }).limit(512).toArray();
+  const readEvents = (activeSince: number, now: number) => retryErrorDbRead(async () => {
+    // Implicit find() reuses a closed topology if the relay was down at first connect.
+    await client.connect();
+    controller.signal.throwIfAborted();
+    return queryEvents(activeSince, now);
+  }, controller.signal);
   try {
     if (mode === "check") {
-      const devices = activePush(config).deviceCount();
+      const devices = activePush(config.codexmBinary).deviceCount();
       await readEvents(0, Date.now());
       const [paperbook, llmapi] = await Promise.all([
         probeService("paperbook", config.paperbookUrl), probeService("llmapi", config.llmapiHealthUrl),
@@ -119,11 +115,22 @@ async function main() {
         console.log(JSON.stringify({ at: new Date(observedAt), target: "errors-db", state: "recovered" }));
       }
       if (rows.status === "fulfilled") alerts.push(...collectEventAlerts(rows.value, state, now));
-      // Match chat push handling. Reserve before transport to avoid replay after an ambiguous timeout.
-      if (JSON.stringify(state) !== before) savePrivate(stateFile, state);
+      // Boot can bring up the monitor before the owner's push service.
+      let push: ReturnType<typeof activePush> | undefined;
       if (alerts.length) {
         try {
-          const push = activePush(config);
+          const candidate = activePush(config.codexmBinary);
+          if (candidate.deviceCount()) push = candidate;
+        } catch { /* Not ready yet. No delivery attempted. */ }
+        if (!push) {
+          Object.assign(state, JSON.parse(before));
+          console.warn("CodexM push unavailable, deferring service alerts.");
+        }
+      }
+      // Reserve before transport to avoid replay after an ambiguous timeout.
+      if (JSON.stringify(state) !== before) savePrivate(stateFile, state);
+      if (push) {
+        try {
           for (const alert of alerts) {
             const result = await push.send(alert);
             console.log(JSON.stringify({ alert: alert.title, ...result }));
