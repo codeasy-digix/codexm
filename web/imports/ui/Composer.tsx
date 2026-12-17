@@ -5,7 +5,7 @@ import { maxChatUploads, maxChatUploadBytes } from "../contracts/uploads";
 import { ChatQueue, type SubmissionOutcome } from "./ChatQueue";
 import { Modal } from "./Modal";
 import { PromptEditor } from "./PromptEditor";
-import { emptyPromptDraft, readPromptDraft, settleStoredPrompt, writePromptDraft, type PromptDraft } from "./prompt-draft";
+import { readPromptDraft, settlePromptDraft, settleStoredPrompt, writePromptDraft, type PromptDraft } from "./prompt-draft";
 import {
   composerAction, effortLabel, queueModifierForPlatform, resolveTurnSelection,
   type ChatCommand, type ChatHistory, type ChatModel, type ChatThread, type LiveTurn, type TurnSelection,
@@ -15,6 +15,7 @@ type Props = {
   admin: boolean;
   assigned?: boolean;
   principal: string;
+  historyScope: string;
   chat: ChatThread;
   online: boolean;
   account: string;
@@ -47,8 +48,9 @@ function sendParameters(thread: string, account: string, draft: PromptDraft, mod
 
 type SendReceipt = { status: "pending" | "unknown" | "needs_proof" | "not_sent" | "accepted" | "relay";
   thread_id?: string; relay_id?: string; handoff?: string };
+const sendResponseWait = 15_000;
 
-export function Composer({ admin, assigned, principal, chat, online, account, accountAvailable, webOnly, history, liveTurn, observedTurn, models,
+export function Composer({ admin, assigned, principal, historyScope, chat, online, account, accountAvailable, webOnly, history, liveTurn, observedTurn, models,
   modelsLoading, modelsFailed, selection, onCommand, onQueueChanged, onSent, pendingAccountChange, switchAccount, suggestion }: Props) {
   const queueModifier = queueModifierForPlatform(navigator.platform);
   const queueShortcut = queueModifier === "Meta" ? "⌘Enter" : "Ctrl+Enter";
@@ -158,7 +160,7 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
   function settle(operation: string, accepted: boolean) {
     settleStoredPrompt(draftKey, operation, accepted);
     if (draftRef.current.pending !== operation) return;
-    const next = accepted ? emptyPromptDraft : { ...draftRef.current, pending: undefined };
+    const next = settlePromptDraft(draftRef.current, accepted);
     draftRef.current = next;
     if (mounted.current) setDraft(next);
   }
@@ -171,26 +173,27 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
     let closed = false;
     let timer: ReturnType<typeof setTimeout>;
     const started = Date.now();
+    const submitted = draftRef.current;
+    const canCloseMissing = !!historyScope && submitted.pendingScope === historyScope;
     let delay = 1500;
     async function check(operation: string) {
-      const params = { thread_id: chat.id, request_id: operation };
+      // First give the original request time to enter the bridge, e.g. when a
+      // different tab opens the chat before the original callback arrives.
+      const closeMissing = canCloseMissing && Date.now() - started >= 3000;
+      const params = { thread_id: chat.id, request_id: operation, ...(closeMissing ? { recovery_scope: historyScope } : {}) };
       let receipt: SendReceipt | undefined;
       try {
         receipt = await call<SendReceipt>("web.sendStatus", params);
         if (closed || draftRef.current.pending !== operation) return;
-        if (receipt.status === "needs_proof") {
+        if (receipt.status === "needs_proof" && !submitted.pendingEdited) {
           const { account, principal, turnSettings } = recoverySettings.current;
-          const old = sendParameters(chat.id, account, draftRef.current, "immediate", false);
+          const old = sendParameters(chat.id, account, submitted, "immediate", false);
           const variants = Object.keys(turnSettings).length ? [turnSettings, {}] : [{}];
           for (const settings of variants) {
             const prior_input = { ...old, ...settings, web_principal: principal };
             receipt = await call<SendReceipt>("web.sendStatus", { ...params, prior_input });
             if (closed || draftRef.current.pending !== operation) return;
-            if (receipt.status === "not_sent") break;
-          }
-          if (receipt.status !== "not_sent") {
-            setReceiptCheck({ id: operation, checking: false });
-            return;
+            if (receipt.status !== "unknown" && receipt.status !== "needs_proof") break;
           }
         }
       } catch { /* A reconnect can make the receipt available on the next read. */ }
@@ -213,7 +216,7 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
         setRelayID(receipt.relay_id);
       } else {
         const again = Date.now() - started < 125_000;
-        setReceiptCheck({ id: operation, checking: again && receipt?.status === "pending" });
+        setReceiptCheck({ id: operation, checking: again && (receipt?.status === "pending" || canCloseMissing && !closeMissing) });
         if (again) {
           timer = setTimeout(() => void check(operation), delay);
           delay = Math.min(delay * 2, 15000);
@@ -222,7 +225,7 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
     }
     void check(operation);
     return () => { closed = true; clearTimeout(timer); };
-  }, [draft.pending, online, busy, chat.id, relayID, relayKey, draftKey]);
+  }, [draft.pending, online, busy, chat.id, relayID, relayKey, draftKey, historyScope]);
 
   useEffect(() => {
     if (!relayID || !online) return;
@@ -312,12 +315,20 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
     setSettingsBlocked(false);
     setNotice("");
     const operation = crypto.randomUUID();
-    if (!recalled) save({ ...sent, pending: operation });
+    if (!recalled) save({ ...sent, pending: operation, pendingScope: historyScope, pendingEdited: undefined });
+    let responseTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const result = await call<{ mode: "start" | "steer" | "queue" | "relay" | "goal"; relay_id?: string; account?: string;
+      const submission = call<{ mode: "start" | "steer" | "queue" | "relay" | "goal"; relay_id?: string; account?: string;
         thread_id?: string; goal_activation_unconfirmed?: boolean; handoffError?: string; gui?: boolean;
         continuationStarted?: boolean; plan?: boolean; handoff?: "gui" | "web"; queue_paused?: boolean;
         goal_history_unconfirmed?: boolean }>("web.send", parameters, operation);
+      // Even without a DDP callback, reconcile the existing request by ID.
+      // The timer changes the UI state, while the original submission may finish.
+      const result = recalled ? await submission : await Promise.race([submission, new Promise<never>((_, reject) => {
+        responseTimer = setTimeout(() => reject(Object.assign(new Error("전송 응답이 지연되었습니다."), {
+          code: "outcome_unknown",
+        })), sendResponseWait);
+      })]);
       if (result.mode === "relay" && result.relay_id) {
         relayText.current = sent.text;
         relayOperation.current = operation;
@@ -357,6 +368,7 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
       if (!recalled) settle(operation, false);
       return "rejected";
     } finally {
+      clearTimeout(responseTimer);
       inFlight.current = false;
       setAction(undefined);
     }
@@ -447,8 +459,8 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
       className={modelsLoading ? "owner-note" : "inline-error"}>{settingsError}</p>}
     {error && <p role="alert" className="inline-error">{error}</p>}
     {checkingReceipt ? <p role="status" className="owner-note">이전 입력의 접수 여부를 확인하고 있습니다…</p> :
-      uncertain && <p className="inline-error">대화나 큐에서 이전 전송 결과를 확인하세요. <button type="button"
-        className="text-button" onClick={() => { setError(""); save({ ...draft, pending: undefined }); }}>초안 계속 편집</button></p>}
+      uncertain && <p className="inline-error">이전 입력의 접수 여부를 확인하지 못했습니다. 대화와 큐를 확인해 주세요. <button type="button"
+        className="text-button" onClick={() => { setError(""); settle(draft.pending!, false); }}>초안 전송 잠금 해제</button></p>}
     <div className="composer">
       {draft.uploads?.length ? <ul className="composer-uploads" aria-label="첨부한 파일">
         {draft.uploads.map(file => <li key={file.id}>
@@ -464,8 +476,12 @@ export function Composer({ admin, assigned, principal, chat, online, account, ac
         event.currentTarget.value = "";
         void addUploads(files);
       }} />
-      <PromptEditor assigned={assigned} admin={admin} thread={chat.id} account={account} draft={draft} disabled={busy || uncertain}
-        onChange={next => { if (!inFlight.current) save(next); }} suggestion={active || relayID ? undefined : suggestion}
+      <PromptEditor assigned={assigned} admin={admin} thread={chat.id} account={account} draft={draft} disabled={busy}
+        onChange={next => {
+          const { pending, pendingScope } = draftRef.current;
+          if (!inFlight.current) save({ ...next, pending, pendingScope, pendingEdited: !!pending });
+        }}
+        suggestion={active || relayID || uncertain ? undefined : suggestion}
         onCommand={onCommand} enterInsertsNewline={enterInsertsNewline}
         placeholder={active ? "현재 작업에 개입하거나 다음 요청을 큐에 추가하세요" :
           runToContinue ? "즉시 실행을 누르면 중단한 작업을 이어갑니다" : "Codex에게 요청하세요"}

@@ -97,11 +97,10 @@ test("a lost send acknowledgement recovers the draft from its receipt without re
   await input.fill("WEB_WRITER_RECEIPT_BROWSER");
   await direct.click();
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem("fixtureSendAck")), { timeout: 40_000 }).toBe("accepted");
-  await expect(input).toBeDisabled();
-  await page.reload();
-  await expect(page.getByText("이전 입력이 접수된 것을 확인했습니다.", { exact: true })).toBeVisible();
+  await expect(page.getByText("이전 입력이 접수된 것을 확인했습니다.", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(input).toHaveValue("");
   await expect(input).toBeEditable();
+  await expect(page.locator(".user-message").getByText("WEB_WRITER_RECEIPT_BROWSER", { exact: true })).toHaveCount(1);
 
   await page.evaluate(() => {
     const meteor = (window as any).Meteor, apply = meteor.apply;
@@ -118,7 +117,78 @@ test("a lost send acknowledgement recovers the draft from its receipt without re
   await expect(page.getByRole("alert").filter({ hasText: "cannot verify writer" })).toBeVisible();
   await expect(input).toHaveValue("WEB_WRITER_DRAFT_RETAINED");
   await expect(input).toBeEditable();
-  await expect(page.getByRole("button", { name: "초안 계속 편집" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "초안 전송 잠금 해제" })).toHaveCount(0);
+});
+
+test("a send lost before admission restores the draft and rejects late delivery of that request", async ({ page }) => {
+  const { catchup } = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  await openFixture(page, url + "/chat/" + catchup);
+  const input = page.getByLabel("메시지", { exact: true });
+  const direct = page.getByRole("button", { name: "즉시 실행", exact: true });
+  await expect(input).toBeEditable();
+  await page.evaluate(() => {
+    const app = window as any, meteor = app.Meteor, apply = meteor.apply;
+    meteor.apply = function (method: string, args: any[], options: any, callback: any) {
+      if (method !== "codexm.call" || args[0] !== "web.send" || app.deliverDelayedFixtureSend)
+        return apply.call(this, method, args, options, callback);
+      app.deliverDelayedFixtureSend = () => new Promise(resolve => apply.call(this, method, args, options,
+        (error: any) => resolve(error?.error ?? "delivered")));
+      queueMicrotask(() => callback(Object.assign(new Error("DDP disconnected before delivery"), { error: "invocation-failed" })));
+    };
+  });
+  const marker = "WEB_SEND_LOST_BEFORE_ADMISSION";
+  await input.fill(marker);
+  await direct.click();
+  await expect(page.getByText("이전 입력이 전송되지 않아 초안을 복구했습니다. 그대로 다시 보낼 수 있습니다.", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(input).toHaveValue(marker);
+  await expect(input).toBeEditable();
+  await expect(direct).toBeEnabled();
+  expect(await page.evaluate(() => (window as any).deliverDelayedFixtureSend())).toBe("input_not_sent");
+  const accepted = page.locator(".user-message").getByText(marker, { exact: true });
+  await expect(accepted).toHaveCount(0);
+  await direct.click();
+  await expect(accepted).toHaveCount(1);
+  await expect(input).toHaveValue("");
+});
+
+test("a late accepted receipt keeps edits made while the browser checks the previous send", async ({ page }) => {
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  await openFixture(page, url + "/chat/" + config.catchup);
+  await page.getByRole("button", { name: "새 채팅", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("이 머신의 작업 폴더").fill(config.home);
+  await dialog.getByLabel("채팅을 시작할 계정").selectOption("first-browser-login");
+  await dialog.getByRole("button", { name: "채팅 만들기", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const input = page.getByLabel("메시지", { exact: true });
+  const direct = page.getByRole("button", { name: "즉시 실행", exact: true });
+  await page.evaluate(() => {
+    const app = window as any, meteor = app.Meteor, apply = meteor.apply;
+    meteor.apply = function (method: string, args: any[], options: any, callback: any) {
+      if (method === "codexm.call" && args[0] === "web.send")
+        return apply.call(this, method, args, options, (error: unknown) =>
+          callback(error ?? Object.assign(new Error("DDP reply lost"), { error: "invocation-failed" })));
+      if (method === "codexm.call" && args[0] === "web.sendStatus")
+        return apply.call(this, method, args, options, (error: unknown, result: unknown) => {
+          app.deliverFixtureReceipt = () => callback(error, result);
+        });
+      return apply.call(this, method, args, options, callback);
+    };
+  });
+  const accepted = "WEB_SEND_ACCEPTED_BEFORE_REPLY_LOSS";
+  const next = "WEB_NEXT_DRAFT_WHILE_CHECKING";
+  await input.fill(accepted);
+  await direct.click();
+  await page.waitForFunction(() => typeof (window as any).deliverFixtureReceipt === "function");
+  await expect(input).toBeEditable();
+  await expect(direct).toBeDisabled();
+  await input.fill(next);
+  await page.evaluate(() => (window as any).deliverFixtureReceipt());
+  await expect(page.getByText("이전 입력이 접수된 것을 확인했습니다.", { exact: true })).toBeVisible();
+  await expect(input).toHaveValue(next);
+  await expect(direct).toBeEnabled();
+  await expect(page.locator(".user-message").getByText(accepted, { exact: true })).toHaveCount(1);
+  await expect(page.locator(".user-message").getByText(next, { exact: true })).toHaveCount(0);
 });
 
 test("question exports preserve Markdown while the reply streams", async ({ page, context }, testInfo) => {

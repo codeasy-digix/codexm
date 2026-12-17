@@ -6,17 +6,65 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 
 	"github.com/codeasy-digix/codexm/internal/config"
 )
 
-// Looking up a receipt must never start a runtime or repeat a mutation.
+var errWebSendCanceled = errors.New("이전 전송 시도는 마감되었습니다. 초안을 다시 보낼 수 있습니다.")
+
+// Reserve the same receipt path as mutate, without overwriting a request that
+// was admitted first. Publish a complete receipt before reporting not_sent.
+func cancelUnsubmittedSend(path, thread string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	file, err := os.CreateTemp(dir, ".unsent-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	receipt := operation{SendThread: thread, SendCanceled: true, Done: true,
+		Error: errWebSendCanceled.Error(), ErrorCode: "input_not_sent"}
+	writeErr := json.NewEncoder(file).Encode(receipt)
+	syncErr := file.Sync()
+	if err := errors.Join(writeErr, syncErr, file.Close()); err != nil {
+		return err
+	}
+	if err := os.Link(file.Name(), path); err != nil {
+		return err
+	}
+	if parent, err := os.Open(dir); err == nil {
+		_ = parent.Sync()
+		_ = parent.Close()
+	}
+	return nil
+}
+
+// A reconnect looks up the original receipt and may close a missing send.
+// Neither operation starts the runtime or sends input.
 func webSendStatus(c config.Config, owner string, p webParams) (map[string]string, error) {
 	if owner == "" || !threadID.MatchString(p.Thread) || !operationID.MatchString(p.Request) || len(p.PriorInput) > 192*1024 {
 		return nil, errors.New("invalid send receipt request")
 	}
 	unknown := map[string]string{"status": "unknown"}
-	data, err := os.ReadFile(operationFile(c, owner, p.Request))
+	path := operationFile(c, owner, p.Request)
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) && p.RecoveryScope != "" {
+		// The history scope identifies the exact authenticated browser session.
+		// A new sign-in must not treat an older session's missing receipt as unsent.
+		scope := sha256.Sum256([]byte("codexm-history\x00" + owner))
+		if p.RecoveryScope == hex.EncodeToString(scope[:]) {
+			if cancelErr := cancelUnsubmittedSend(path, p.Thread); cancelErr == nil {
+				return map[string]string{"status": "not_sent"}, nil
+			} else if !errors.Is(cancelErr, os.ErrExist) {
+				return nil, cancelErr
+			}
+			// The concurrent request won the reservation; inspect its receipt.
+			data, err = os.ReadFile(path)
+		}
+	}
 	if os.IsNotExist(err) {
 		return unknown, nil
 	}

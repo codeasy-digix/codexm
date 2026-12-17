@@ -517,6 +517,7 @@ export function App() {
       {selected && openActivity?.source === "external" && openActivity.state === "waiting" && !pending.length &&
         <p className="external-request-note" role="status">이 채팅을 열어 둔 Codex 앱이나 CLI에서 응답해 주세요.</p>}
       {chat&&!isArchived&&<Composer principal={access.principal || ""}
+        historyScope={access.historyScope}
         key={chat.id}
         assigned={!!assigned} admin={access.admin}
         chat={chat}

@@ -87,6 +87,47 @@ func TestLegacyWriterReceiptRequiresExactPlainInput(t *testing.T) {
 	}
 }
 
+func TestWebSendRecoveryClosesOnlyMissingReceiptInItsBrowser(t *testing.T) {
+	c := fixture(t)
+	const owner = "browser-fixture"
+	const id = "operation-delayed"
+	scope := sha256.Sum256([]byte("codexm-history\x00" + owner))
+	p := webParams{Thread: fixtureID, Request: id, RecoveryScope: fmt.Sprintf("%x", scope)}
+	params := json.RawMessage(`{"thread_id":"` + fixtureID + `","mode":"immediate","text":"delayed fixture"}`)
+	if receipt, err := webSendStatus(c, "new-browser-after-login", p); err != nil || receipt["status"] != "unknown" {
+		t.Fatal(receipt, err)
+	}
+	if _, err := os.Stat(operationFile(c, "new-browser-after-login", id)); !os.IsNotExist(err) {
+		t.Fatal("a changed browser session acquired a cancellation receipt", err)
+	}
+	if receipt, err := webSendStatus(c, owner, p); err != nil || receipt["status"] != "not_sent" {
+		t.Fatal(receipt, err)
+	}
+	r := Request{Owner: owner, Operation: id, Method: "web.send", Params: params}
+	_, err := mutate(c, r, func() (any, error) {
+		t.Fatal("the delayed send was dispatched after its cancellation receipt")
+		return nil, nil
+	}, true)
+	if !errors.Is(err, errWebSendCanceled) || bridgeErrorCode(err) != "input_not_sent" {
+		t.Fatal(err)
+	}
+
+	r.Operation = "operation-admitted"
+	p.Request = r.Operation
+	_, err = mutate(c, r, func() (any, error) {
+		if receipt, err := webSendStatus(c, owner, p); err != nil || receipt["status"] != "pending" {
+			t.Fatal("recovery canceled an admitted send", receipt, err)
+		}
+		return map[string]string{"status": "accepted", "mode": "queue"}, nil
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt, err := webSendStatus(c, owner, p); err != nil || receipt["status"] != "accepted" {
+		t.Fatal("recovery replaced an accepted send", receipt, err)
+	}
+}
+
 func TestWebWriterQueueRetriesOnlyUndispatchedInput(t *testing.T) {
 	w := NewWebChat(context.Background(), fixture(t))
 	defer w.Close()

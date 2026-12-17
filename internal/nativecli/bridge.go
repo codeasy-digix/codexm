@@ -44,6 +44,7 @@ type operation struct {
 	Fingerprint  string           `json:"fingerprint"`
 	SendThread   string           `json:"send_thread,omitempty"`
 	SendMillis   int64            `json:"send_ms,omitempty"`
+	SendCanceled bool             `json:"send_canceled,omitempty"`
 	Done         bool             `json:"done"`
 	Result       json.RawMessage  `json:"result,omitempty"`
 	Error        string           `json:"error,omitempty"`
@@ -186,7 +187,7 @@ func operationFile(c config.Config, owner, id string) string {
 
 func bridgeErrorCode(err error) string {
 	switch {
-	case errors.Is(err, errWebInputWriterNotSent):
+	case errors.Is(err, errWebInputWriterNotSent), errors.Is(err, errWebSendCanceled):
 		return "input_not_sent"
 	case errors.Is(err, errWebInputUnconfirmed):
 		return "outcome_unknown"
@@ -220,7 +221,13 @@ func mutate(c config.Config, r Request, call func() (any, error), persistResult 
 			return nil, err
 		}
 		var saved operation
-		if json.Unmarshal(b, &saved) != nil || saved.Fingerprint != op.Fingerprint {
+		if json.Unmarshal(b, &saved) != nil {
+			return nil, errors.New("operation id reused or incomplete receipt")
+		}
+		if saved.SendCanceled && op.SendThread != "" && saved.SendThread == op.SendThread {
+			return nil, errWebSendCanceled
+		}
+		if saved.Fingerprint != op.Fingerprint {
 			return nil, errors.New("operation id reused or incomplete receipt")
 		}
 		if !saved.Done {

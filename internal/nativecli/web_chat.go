@@ -87,6 +87,7 @@ type webParams struct {
 	Pinned          bool            `json:"pinned"`
 	Limit           int             `json:"limit"`
 	Request         string          `json:"request_id"`
+	RecoveryScope   string          `json:"recovery_scope"`
 	PriorInput      json.RawMessage `json:"prior_input"`
 	Response        json.RawMessage `json:"response"`
 	Confirmation    string          `json:"confirmation"`
