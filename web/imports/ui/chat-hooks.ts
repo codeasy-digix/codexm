@@ -286,12 +286,11 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
       cache.viewed.retain(thread, run.page);
       cache.prefetched.forget(thread);
     }
-    let mongo: ReturnType<typeof setTimeout> | undefined, deadline: ReturnType<typeof setTimeout> | undefined;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     if (!run.page) {
-      // Give local storage a short head start, without letting a blocked
-      // IndexedDB transaction or a slow Mongo read stall native reconciliation.
+      // Do not race a saved local page with a second download. A local miss
+      // immediately starts the Mongo preview, independently of account reads.
       run.checkingCache = true;
-      let requested = false;
       const release = () => {
         if (view.current !== run || !run.checkingCache) return;
         run.checkingCache = false;
@@ -303,18 +302,18 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
         if (page && !run.page) publish(run, thread, page);
         release();
       };
-      const server = () => {
-        if (requested || view.current !== run || run.page || run.missing) return;
-        requested = true;
-        if (connectionAvailable()) void cachedPage(thread).then(preview);
-        else release();
-      };
-      mongo = setTimeout(server, 180);
-      deadline = setTimeout(release, 600);
-      void readBrowserHistory(historyScope, thread).then(local => local ? preview(local) : server());
+      // A stalled storage transaction must not block live controls indefinitely.
+      deadline = setTimeout(release, 1500);
+      void readBrowserHistory(historyScope, thread).then(local => {
+        if (view.current !== run || run.missing) return;
+        if (local || run.page || !connectionAvailable()) return preview(local);
+        if (!run.checkingCache) return;
+        clearTimeout(deadline);
+        deadline = setTimeout(release, 250);
+        void cachedPage(thread).then(preview);
+      });
     }
     return () => {
-      clearTimeout(mongo);
       clearTimeout(deadline);
       view.current?.onAccount?.();
       view.current = null;
