@@ -17,8 +17,10 @@ let access: WebIdentity & { status: AccessStatus; message: string; password: boo
 const listeners = new Set<() => void>(),
   authListeners = new Set<() => void>();
 const documents = new Map<string, Data>();
+let viewChanged = false;
 (Meteor as any).connection.registerStoreClient("codexm_view", {
-  beginUpdate(_count: number, reset: boolean) {
+  beginUpdate(count: number, reset: boolean) {
+    viewChanged = reset || count > 0;
     if (reset) documents.clear();
   },
   update(message: Data) {
@@ -30,6 +32,7 @@ const documents = new Map<string, Data>();
       });
   },
   endUpdate() {
+    if (!viewChanged) return;
     const next = documents.get("state");
     const defaults = documents.get("chat-defaults");
     if (!next && !defaults && access.status === "authenticated") return;

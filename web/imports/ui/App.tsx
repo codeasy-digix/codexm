@@ -429,11 +429,9 @@ export function App() {
         aria-label={desktop ? (sidebarOpen ? "채팅 목록 접기" : "채팅 목록 열기") : (sidebarOpen ? "메뉴 닫기" : "메뉴 열기")}
         aria-controls="chat-sidebar" aria-expanded={sidebarOpen} aria-keyshortcuts={`${platformModifier}+B`}
         title={`채팅 목록 · ${sidebarShortcut}`} onClick={toggleSidebar}>☰</button>
+        {access.admin && <HostUsage online={access.online} />}
         <div className="chat-heading">
-          <div className="chat-title-row">
-            <h1>{chat ? chatTitle(chat) : "새로운 작업"}</h1>
-            {access.admin && <HostUsage online={access.online} />}
-          </div>
+          <h1>{chat ? chatTitle(chat) : "새로운 작업"}</h1>
           {access.admin && <small>{chat?.cwd || "로컬 채팅 · 내 프로젝트"}</small>}
         </div>
         <div className={`chat-header-controls${chat && !isArchived ? " has-turn-settings" : ""}`}>
