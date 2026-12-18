@@ -479,6 +479,56 @@ test("a notification received at startup takes priority over the last chat", asy
   await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", config.second);
 });
 
+test("Mongo history and each header field can finish independently on a cold switch", async ({ context, page }) => {
+  test.skip(process.env.CODEXM_WEB_TEST_MONGO !== "1", "requires the isolated MongoDB fixture");
+  const { thread } = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  await openFixture(page);
+  await expect(page.getByLabel("채팅 검색", { exact: true })).toBeVisible();
+  await page.evaluate(id => new Promise<void>((resolve, reject) =>
+    (window as any).Meteor.apply("codexm.call", ["web.history", { thread_id: id }, ""], { noRetry: true },
+      (error: unknown) => error ? reject(error) : resolve())), thread);
+  const fresh = await context.newPage();
+  const held = new Map<string, () => void>();
+  const waits = new Set(["codexm.chatSettings", "web.history", "web.activity", "web.models", "web.usage"]);
+  let preview = false;
+  await fresh.routeWebSocket(target => target.pathname.endsWith("/websocket"), socket => {
+    const server = socket.connectToServer();
+    socket.onMessage(message => {
+      const frame = JSON.parse(String(message));
+      const calls = Array.isArray(frame) ? frame.map(value => JSON.parse(value)) : [frame];
+      const nameOf = (item: any) => item.method === "codexm.call" ? item.params[0] : item.method || item.name;
+      preview ||= calls.some(item => item.method === "codexm.cachedHistory" && item.params[0]?.preview);
+      const name = calls.map(nameOf).find(key => waits.has(key));
+      if (name) held.set(name, () => { waits.delete(name); server.send(message); });
+      else server.send(message);
+    });
+  });
+  try {
+    await fresh.goto(url + "/chat/" + thread);
+    await expect(fresh.getByText("페이지 이력 26", { exact: true })).toBeVisible();
+    expect(preview).toBe(true);
+    const account = fresh.getByLabel("이번에 사용할 계정", { exact: true });
+    await expect(account).toBeDisabled();
+    await expect(account).toHaveAttribute("aria-busy", "true");
+    expect(held.has("web.history")).toBe(false);
+    held.get("codexm.chatSettings")!();
+    await expect(account).toBeEnabled();
+    const model = fresh.getByLabel("모델", { exact: true });
+    await expect(model).toHaveAttribute("aria-busy", "true");
+    await expect(fresh.locator(".account-limits .part-spinner").first()).toBeVisible();
+    await expect(fresh.locator(".activity-footer .part-spinner")).toBeVisible();
+    await expect.poll(() => held.size).toBe(5);
+    held.get("web.models")!();
+    await expect(model).toBeEnabled();
+    await expect(fresh.locator(".history-syncing")).toBeVisible();
+    held.get("web.usage")!();
+    held.get("web.activity")!();
+    held.get("web.history")!();
+    await expect(fresh.locator(".history-syncing")).toHaveCount(0);
+    await expect(fresh.getByText("페이지 이력 26", { exact: true })).toHaveCount(1);
+  } finally { await fresh.close(); }
+});
+
 test("reopening a browser tab restores locally saved older turns before its history response", async ({ context, page }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   const address = url! + "/chat/" + config.thread;

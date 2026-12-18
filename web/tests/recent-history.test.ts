@@ -13,6 +13,24 @@ const turn = (id: string, text = id): ChatTurn => ({
   id, status: "completed", items: [{ id, type: "agentMessage", text }],
 });
 
+test("a Mongo head paints before native checks and reconciles against the live revision", async () => {
+  const revision = "a".repeat(64);
+  const saved = { thread: thread.id, revision, page: { turns: [turn("a"), turn("b")] } };
+  const collection = { findOne: async () => saved };
+  const cache = new ChatHistoryCache({ get: () => ({ collection: () => collection }) } as unknown as CacheDatabase);
+  const preview = await cache.preview(thread.id);
+  assert.deepEqual(preview?.turns, saved.page.turns);
+  assert.equal(preview?.sync?.revision, revision);
+  assert.equal(await cache.preview(thread.id.replace(/1$/, "2")), null);
+  assert.equal(await cache.peek({ thread_id: thread.id }, async () => "b".repeat(64)), null);
+  const live = await cache.read({ thread_id: thread.id, history_basis: transcriptBasis(preview!) }, async known => {
+    assert.equal(known, revision);
+    return { ...metadata, turns: [turn("a"), turn("c")] };
+  });
+  assert.deepEqual(live.turns?.map(item => item.id), ["c"]);
+  assert.deepEqual(updateTranscript(preview!, live)?.turns.map(item => item.id), ["a", "c"]);
+});
+
 test("a warm transcript receives only changed turns and retains earlier pages", async () => {
   const cache = new ChatHistoryCache({ get: () => undefined } as unknown as CacheDatabase);
   const revision = "a".repeat(64);

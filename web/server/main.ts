@@ -390,14 +390,19 @@ Meteor.methods({
     memberColorChanges.emit("changed");
   },
   async "codexm.cachedHistory"(params: Record<string, unknown>) {
-    const { browser, principal } = identity(this.connection?.id);
+    const connection = this.connection?.id;
+    const session = identity(connection);
+    const { browser, principal } = session;
     if (!params || typeof params !== "object" || Array.isArray(params))
       throw new Meteor.Error("invalid_input");
     this.unblock();
-    if (!await ownership.permits(principal, params.thread_id, auth.assignedThread(principal))) throw chatNotFound();
-    owner(this.connection?.id);
-    const page = await historyCache.peek(params, thread => bridge.call("web.historyVersion", { thread_id: thread }, browser));
-    owner(this.connection?.id);
+    const thread = params.thread_id;
+    if (typeof thread !== "string" || !await ownership.permits(principal, thread, auth.assignedThread(principal)) ||
+        !allowsChatSettings(connection, session, thread)) throw chatNotFound();
+    const page = params.preview === true && !params.cursor
+      ? await historyCache.preview(thread)
+      : await historyCache.peek(params, id => bridge.call("web.historyVersion", { thread_id: id }, browser));
+    if (!allowsChatSettings(connection, session, thread)) throw chatNotFound();
     return page;
   },
   async "codexm.prefetchHistory"(params: Record<string, unknown>) {

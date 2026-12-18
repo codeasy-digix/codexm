@@ -326,6 +326,36 @@ button:hover { background: var(--hover); }
   transform: translateY(-2px) rotate(45deg);
 }
 .turn-picker select:disabled + .turn-picker-value { color: var(--muted); }
+.part-spinner {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  height: 1em;
+  box-sizing: border-box;
+  vertical-align: -0.12em;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: part-spin .8s linear infinite;
+}
+@keyframes part-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .part-spinner { animation: none; } }
+.turn-picker select[aria-busy=true] + .turn-picker-value::after { display: none; }
+.account-actions-row .usage-wait { display: flex; align-items: center; justify-content: center; gap: 5px; font-size: 11px; color: var(--muted); }
+.history-syncing {
+  position: absolute;
+  z-index: 1;
+  inset: 6px 12px auto auto;
+  padding: 4px;
+  border-radius: 50%;
+  color: var(--muted);
+  background: var(--panel);
+  font-size: 13px;
+  line-height: 1;
+  pointer-events: none;
+  animation: show-sync .2s step-end;
+}
+@keyframes show-sync { from { opacity: 0; } to { opacity: 1; } }
 @supports (appearance: base-select) and selector(::picker(select)) {
   .turn-picker select, .turn-picker select::picker(select) { appearance: base-select; }
   .turn-picker select { overflow: hidden; }

@@ -3,7 +3,7 @@ import { authenticate, call, exchange, login, reconnect, useAccess, useStateData
 import { isNotificationEntry, notificationRouteEvent } from "../../client/notification-route";
 import { chatIdFromPath, chatPath, chatTitle, inheritTurnSelection, mergeLiveTurn, queueModifierForPlatform, resolveTurnSelection, type Catalog, type ChatActivity, type ChatCommand, type ChatThread } from "../contracts/web";
 import { emptyChatSettings, type ChatSettings, type ChatSettingsPatch } from "../contracts/chat-settings";
-import { AccountLimits } from "./AccountLimits";
+import { AccountLimits, usageCache } from "./AccountLimits";
 import { ChatActivityLabel } from "./ChatActivity";
 import { ChatMessages } from "./ChatMessages";
 import { ChatCommandDialog } from "./ChatCommandDialog";
@@ -95,15 +95,19 @@ export function App() {
   }
   if (!accountAvailable) accountOptions.push({ value: account, text: `${account} (선택 불가)`, isDefault: false, disabled: true });
   const readAccount = accountAvailable ? account : chatAccount;
+  const accountKey = JSON.stringify([access.historyScope, account, account === "default" ? defaultAccount : null]);
+  const limits = useMemo(usageCache, [access.historyScope]);
+  const checkingSettings = access.online && !preferences.readError && (!settingsLoaded || !!threadId && !selected && !openError);
   const projects=[...(catalog?.projects||[]),...(catalog?.otherProjects||[])];
   const selectedProject = projects.find(p => p.id === project);
   const newChatReady = defaultsLoaded && !!catalog && (!project || !!selectedProject);
-  const chatState=useChatHistory(ready, selected, readAccount, access.online, access.principal, access.historyScope);
+  // Enqueue the small status sample before live history and file discovery.
+  const activity = useChatActivity(ready, selected?.id || "", readAccount, settingsLoaded);
+  const chatState=useChatHistory(ready, selected, readAccount, access.online, access.principal, access.historyScope, settingsLoaded);
   const history=chatState.history?.thread.id===selected?.id?chatState.history:undefined;
   const displayTurns = chatState.past?.page.turns ?? history?.turns;
   const olderCursor = (chatState.past?.page ?? history)?.nextCursor;
   const fileState = useChatFiles(ready, access.online, selected?.id ?? "", displayTurns, dialog?.kind === "files" && dialog.chat.id === selected?.id);
-  const activity = useChatActivity(ready, selected?.id || "", readAccount);
   const pending = activity.pending ?? history?.pending ?? [];
   const blocking = pending.find(request => request.params.isBlocking !== false);
   const externalDelivery = history?.thread.externalOwner ? history.delivery : undefined;
@@ -145,7 +149,7 @@ export function App() {
   const isArchived=history?.thread.archived??selected?.archived??false;
   const terminalProject = threadId ? selected?.projectId ?? history?.thread.projectId ?? "" : project;
   const modelState = useChatModels(ready && access.online && accountAvailable &&
-    ((settingsLoaded && !!selected && !isArchived) || dialog?.kind === "settings"), account, history?.loginGeneration);
+    ((settingsLoaded && !!selected && !isArchived) || dialog?.kind === "settings"), account, history?.loginGeneration, accountKey, threadId);
   const displayChats = useMemo(() => catalog?.threads ?? [], [catalog?.threads]);
   useHistoryPrefetch(chatList, displayChats, threadId, sidebarOpen, ready && access.online, access.principal, chatState.prefetch);
 
@@ -437,11 +441,14 @@ export function App() {
         <div className={`chat-header-controls${chat && !isArchived ? " has-turn-settings" : ""}`}>
           {access.admin && <div className="account-header">
             <div className="account-actions-row">
-              {settingsLoaded && accountAvailable && (!threadId || selected) && <AccountLimits
-                key={account + ":" + (account === "default" ? defaultLabel : "")}
+              {checkingSettings ? <span className="account-limits usage-wait" aria-label="사용량 확인 중" role="status">
+                <i className="part-spinner" aria-hidden="true" />사용량
+              </span> : settingsLoaded && accountAvailable && (!threadId || selected) && <AccountLimits
+                key={accountKey} cache={limits} identity={accountKey} generation={history?.loginGeneration}
                 account={account} label={account === "default" ? defaultLabel : account} online={access.online} />}
               <HeaderPicker className="account-select" label="이번에 사용할 계정"
-                value={account === "default" ? defaultAccountOption : account} options={accountOptions}
+                loading={checkingSettings || preferences.saving} placeholder="계정"
+                value={checkingSettings ? "" : account === "default" ? defaultAccountOption : account} options={accountOptions}
                 disabled={!canEditSettings || !!threadId && !selected}
                 onChange={value => changeChatSettings({ account: value })} />
             </div>
@@ -449,8 +456,8 @@ export function App() {
           {chat && !isArchived && <TurnSettings
             key={`${chat.id}:${account}`}
             chat={chat}
-            models={modelState.models}
-            loading={modelState.loading || !settingsLoaded}
+            models={checkingSettings ? [] : modelState.models}
+            loading={modelState.loading || checkingSettings}
             disabled={!canEditSettings}
             modelError={modelState.error}
             retryModels={modelState.retry}
@@ -481,14 +488,17 @@ export function App() {
         online={access.online} switchAccount={switchAccount} onChanged={() => void chatState.refresh()} />}
       {!dialog&&error&&<div role="alert" className="banner error-banner">{error}</div>}{notice&&<div role="status" className="banner notice-banner">{notice}<button aria-label="알림 닫기" onClick={()=>setNotice("")}>×</button></div>}
       <div className="message-pane">
+        {chatState.syncing && !preferences.readError && <span className="history-syncing" role="status" aria-label="최신 대화 확인 중" title="최신 대화 확인 중">
+          <i className="part-spinner" aria-hidden="true" />
+        </span>}
         <div id="chat-transcript" className="message-scroll" ref={scroll} tabIndex={-1} aria-label="대화 내용" onScroll={e=>onScroll(e.currentTarget)}>
           {selected?<div className="message-inner">
             {chatState.past && <nav className="history-pages" aria-label="대화 이력 페이지">
               <button type="button" disabled={chatState.loadingOlder} onClick={() => void chatState.newer()}>더 최근 메시지</button>
               <button type="button" onClick={() => { chatState.showLatestPage(); toLatest(selected.id); }}>최신 대화 보기</button>
             </nav>}
-            {olderCursor&&<button className="older-button" disabled={chatState.loadingOlder} onClick={()=>void loadOlder()}>{chatState.loadingOlder?"이전 메시지를 불러오는 중…":"이전 메시지 불러오기"}</button>}
-            {chatState.loading&&<p className="loading-message" role="status">최근 대화를 불러오는 중…</p>}
+            {olderCursor&&<button className="older-button" disabled={chatState.loadingOlder} onClick={()=>void loadOlder()}>{chatState.loadingOlder?<><i className="part-spinner" aria-hidden="true" /> 이전 메시지를 불러오는 중…</>:"이전 메시지 불러오기"}</button>}
+            {chatState.loading&&<p className="loading-message" role="status"><i className="part-spinner" aria-hidden="true" /> 최근 대화를 불러오는 중…</p>}
             {chatState.error&&<p role="alert" className="inline-error">{chatState.error}</p>}
             {(!!displayTurns?.length || !!turns.length || !!history?.relayedInputs?.length) && <ChatMessages key={selected.id} thread={selected.id} title={chatTitle(selected)} turns={chatState.past?.page.turns ?? turns} account={account}
               external={history?.thread.externalOwner} liveTurnId={liveTurnId}
@@ -502,7 +512,7 @@ export function App() {
                 {!!threadId && <button className="text-button" type="button" onClick={() => setOpenAttempt(attempt => attempt + 1)}>다시 불러오기</button>}
                 <a href="/" onClick={event => {event.preventDefault();navigate("",true);}}>전체 채팅</a>
               </div>
-              : <p className="loading-message" role="status">채팅을 불러오는 중…</p>}
+              : <p className="loading-message" role="status"><i className="part-spinner" aria-hidden="true" /> 채팅을 불러오는 중…</p>}
           </div>:assigned ? <p role="status">지정된 채팅을 여는 중…</p> : <div className="welcome"><span className="welcome-mark">C</span><p className="eyebrow">CODEXM · LOCAL WORKSPACE</p><h2>{first}</h2><p>최근 채팅을 이어가거나,<br/>프로젝트에서 새 작업을 시작하세요.</p><button className="primary" disabled={!newChatReady} onClick={()=>openDialog({kind:"new"})}>＋ 새 채팅 시작</button></div>}
         </div>
         {selected && showLatest && <button type="button" className="chat-to-latest" aria-label="맨 아래로" title="맨 아래로"
@@ -515,7 +525,7 @@ export function App() {
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 4v15m-6-6 6 6 6-6" /></svg>
         </button>}
       </div>
-      {chat && !isArchived && <ChatActivityLabel activity={openActivity} known={activity.writersKnown} lastTurn={turns.at(-1)} footer />}
+      {chat && !isArchived && <ChatActivityLabel activity={openActivity} checking={activity.checking} known={activity.writersKnown && !activity.checking} lastTurn={turns.at(-1)} footer />}
       {selected && pending.length > 0 && <div className="pending-requests" aria-live="polite">
         {pending.map(request => <ChatRequest key={request.request_id} request={request} thread={selected.id}
           onDone={() => void chatState.refresh()} />)}

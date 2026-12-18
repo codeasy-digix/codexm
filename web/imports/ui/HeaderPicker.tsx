@@ -5,7 +5,7 @@ type HeaderOption = { value: string; text: string; isDefault?: boolean; shortcut
 const styledOptions = typeof CSS !== "undefined" &&
   CSS.supports("appearance", "base-select") && CSS.supports("selector(::picker(select))");
 
-export function HeaderPicker({ label, value, options, onChange, disabled, placeholder = label, className }: {
+export function HeaderPicker({ label, value, options, onChange, disabled, placeholder = label, className, loading }: {
   label: string;
   value: string;
   options: HeaderOption[];
@@ -13,11 +13,12 @@ export function HeaderPicker({ label, value, options, onChange, disabled, placeh
   disabled: boolean;
   placeholder?: string;
   className?: string;
+  loading?: boolean;
 }) {
   const selected = options.find(option => option.value === value);
   const text = selected?.text ?? placeholder;
   return <span className={className ? `turn-picker ${className}` : "turn-picker"}>
-    <select aria-label={label} title={text} value={selected?.value ?? ""} disabled={disabled}
+    <select aria-label={label} aria-busy={loading || undefined} title={text} value={selected?.value ?? ""} disabled={disabled}
       onChange={event => onChange(event.target.value)}>
       {!selected && <option value="" disabled hidden={options.length > 0}>{placeholder}</option>}
       {options.map(option => {
@@ -33,6 +34,6 @@ export function HeaderPicker({ label, value, options, onChange, disabled, placeh
         </option>;
       })}
     </select>
-    <span className="turn-picker-value" aria-hidden="true"><span>{text}</span></span>
+    <span className="turn-picker-value" aria-hidden="true"><span>{text}</span>{loading && <i className="part-spinner" />}</span>
   </span>;
 }

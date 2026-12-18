@@ -1,11 +1,12 @@
 import React from "react";
 import { workingActivity, type ChatActivity, type ChatTurn } from "../contracts/web";
 
-export function ChatActivityLabel({ activity, known, lastTurn, footer = false }: {
+export function ChatActivityLabel({ activity, known, lastTurn, footer = false, checking = false }: {
   activity?: ChatActivity;
   known: boolean;
   lastTurn?: ChatTurn;
   footer?: boolean;
+  checking?: boolean;
 }) {
   const external = activity?.source === "external";
   const state = activity?.state;
@@ -22,10 +23,12 @@ export function ChatActivityLabel({ activity, known, lastTurn, footer = false }:
     text = !footer && state === "idle" ? "다른 창에서 열림" : "다른 창 · " + text;
   }
   if (!footer && !activity) return null;
+  const loading = footer && (checking || state === "unknown" || (!observed && !running && state !== "waiting"));
   return <span
     className={`activity-label${footer ? " activity-footer" : ""}${running ? " is-working" : ""}`}
     role={footer ? "status" : undefined}
     aria-label={footer ? "현재 작업 상태" : undefined}
-    data-state={state || (known ? "idle" : "unknown")}
-  >{(running || state === "waiting") && <span className="activity-dot" aria-hidden="true" />}{text}</span>;
+    data-state={state || (known ? "idle" : "unknown")} aria-busy={loading || undefined}
+  >{loading ? <i className="part-spinner" aria-hidden="true" /> :
+    (running || state === "waiting") && <span className="activity-dot" aria-hidden="true" />}{text}</span>;
 }

@@ -3,6 +3,8 @@ import { method, watchChatSettings } from "../../client/data";
 import { effectiveChatSettings, emptyChatSettings, parseChatSettings, updateChatSettings, type ChatSettings, type ChatSettingsPatch } from "../contracts/chat-settings";
 
 const storageKey = (principal: string, thread: string) => `codexm.chat-settings.${principal}.${thread || "new"}`;
+type RemoteSettings = { key: string; values?: ChatSettings; ready: boolean; error: string };
+type SettingsWatch = { stop: () => void; latest?: RemoteSettings };
 
 function decodeChatSettings(raw: string | null) {
   try { return parseChatSettings(JSON.parse(raw || "null")); }
@@ -19,11 +21,14 @@ export function useChatSettings(principal: string, thread: string, defaults: Cha
   const draftKey = storageKey(principal, "");
   const storedDraft = useMemo(() => readBrowserSettings(draftKey), [draftKey]);
   const [draft, setDraft] = useState<{ key: string; values: ChatSettings }>();
-  const [remote, setRemote] = useState<{ key: string; values?: ChatSettings; ready: boolean; error: string }>();
+  const [remote, setRemote] = useState<RemoteSettings>();
   const [attempt, setAttempt] = useState(0);
+  // Keep only tiny settings subscriptions alive for recent switches. A
+  // reconnect, retry or identity change requires fresh server confirmation.
+  const watches = useMemo(() => new Map<string, SettingsWatch>(), [principal, online, attempt]);
   const [writes, setWrites] = useState<{ key: string }[]>([]);
   const [failedWrite, setFailedWrite] = useState("");
-  const current = remote?.key === key ? remote : undefined;
+  const current = watches.get(key)?.latest ?? (remote?.key === key ? { ...remote, ready: false } : undefined);
   const values = thread ? current?.values : draft?.key === draftKey ? draft.values : storedDraft;
 
   useEffect(() => {
@@ -34,11 +39,26 @@ export function useChatSettings(principal: string, thread: string, defaults: Cha
     return () => window.removeEventListener("storage", update);
   }, [draftKey]);
 
+  useLayoutEffect(() => () => {
+    for (const watch of watches.values()) watch.stop();
+    watches.clear();
+  }, [watches]);
+
   useLayoutEffect(() => {
-    // Keep the last values visible while reconnecting, with controls disabled.
-    setRemote(previous => previous?.key === key ? { ...previous, ready: false, error: "" } : undefined);
     if (!principal || !thread || !online) return;
-    let active = true;
+    const previous = watches.get(key);
+    if (previous) {
+      watches.delete(key);
+      watches.set(key, previous);
+      return;
+    }
+    const watch: SettingsWatch = { stop: () => {} };
+    watches.set(key, watch);
+    if (watches.size > 4) {
+      const oldest = watches.keys().next().value!;
+      watches.get(oldest)?.stop();
+      watches.delete(oldest);
+    }
     let values: ChatSettings | undefined;
     let error = "";
     const imported = key + ".imported";
@@ -48,13 +68,11 @@ export function useChatSettings(principal: string, thread: string, defaults: Cha
     } catch { /* A browser with storage disabled can still use server settings. */ }
     let importing = !!legacy && Object.keys(legacy).length > 0;
     function show() {
-      if (!active) return;
-      setRemote(previous => ({
-        key, values: values ?? (previous?.key === key ? previous.values : undefined),
-        ready: values !== undefined && !importing && !error, error,
-      }));
+      if (watches.get(key) !== watch) return;
+      watch.latest = { key, values, ready: values !== undefined && !importing && !error, error };
+      setRemote(watch.latest);
     }
-    const stop = watchChatSettings(principal, thread, next => {
+    watch.stop = watchChatSettings(principal, thread, next => {
       values = next;
       show();
     }, () => {
@@ -71,8 +89,7 @@ export function useChatSettings(principal: string, thread: string, defaults: Cha
       error = "이 브라우저의 기존 채팅 실행 설정을 옮기지 못했습니다.";
       show();
     });
-    return () => { active = false; stop(); };
-  }, [key, principal, thread, online, attempt]);
+  }, [key, principal, thread, online, watches]);
 
   async function edit(threadId: string, patch: ChatSettingsPatch) {
     const target = storageKey(principal, threadId);

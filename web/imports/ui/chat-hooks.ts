@@ -3,15 +3,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, connectionAvailable, method, watchChatHistory } from "../../client/data";
 import { emptyMemberAppearance, mergeTurns, workingActivity, type ChatActivitySnapshot, type ChatHistory, type ChatHistoryPage, type ChatHistoryUpdate, type Catalog, type CatalogSection, type ChatModel, type ChatThread, type MemberAppearance } from "../contracts/web";
 import { forgetBrowserHistory, readBrowserHistory, saveBrowserHistory } from "./browser-history";
+import { AccountReads } from "./account-reads";
 import { fitsHistoryWindow, RecentHistory, transcriptBasis, updateTranscript, type Transcript } from "./recent-history";
 
-export function useChatActivity(enabled: boolean, thread: string, account: string) {
+export function useChatActivity(enabled: boolean, thread: string, account: string, accountReady: boolean) {
   const [observation, setObservation] = useState<{ thread: string; account: string; snapshot: ChatActivitySnapshot }>();
+  const sampledAt = useRef(0);
   useEffect(() => {
     if (!enabled) {
       setObservation(undefined);
       return;
     }
+    if (thread && !accountReady) return;
     let active = true;
     let sampling = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -27,6 +30,7 @@ export function useChatActivity(enabled: boolean, thread: string, account: strin
       try {
         const snapshot = await call<ChatActivitySnapshot>("web.activity", { thread_id: thread, account });
         if (!active) return;
+        sampledAt.current = Date.now();
         // A streamed reply can be large. Compare with the last observation
         // in place instead of retaining a second serialized transcript.
         setObservation(previous => previous?.thread === thread && previous.account === account &&
@@ -47,11 +51,14 @@ export function useChatActivity(enabled: boolean, thread: string, account: strin
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", sample);
     };
-  }, [enabled, thread, account]);
+  }, [enabled, thread, account, accountReady]);
   const selected = enabled && observation?.thread === thread && observation.account === account ? observation.snapshot : undefined;
   return {
     threads: enabled ? observation?.snapshot.threads : undefined,
     writersKnown: enabled && !!observation?.snapshot.writersKnown,
+    // A recent sidebar sample already covers idle chats. Only the selected
+    // thread's own observation can supply live content and input controls.
+    checking: enabled && !!thread && !selected && Date.now() - sampledAt.current > 2_000,
     turn: selected?.turn,
     accountTurn: selected?.accountTurn ? selected.turn : undefined,
     pending: selected?.pending,
@@ -60,25 +67,27 @@ export function useChatActivity(enabled: boolean, thread: string, account: strin
   };
 }
 
-export function useChatModels(enabled: boolean, account: string, generation?: number) {
-  const [result, setResult] = useState<{ account: string; generation?: number; models: ChatModel[]; error?: string }>();
+export function useChatModels(enabled: boolean, account: string, generation?: number, identity = account, thread = "") {
+  const cache = useMemo(() => new AccountReads<ChatModel[]>(120_000), []);
+  const [result, setResult] = useState<{ identity: string; generation?: number; models: ChatModel[]; error?: string }>();
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
-    setResult(undefined);
-    void call<ChatModel[]>("web.models", { account }).then(models => {
-      if (active) setResult({ account, generation, models });
+    if (!cache.peek(identity, generation)) setResult(undefined);
+    void cache.read(identity, generation, () => call<ChatModel[]>("web.models", { account })).then(models => {
+      if (active) setResult({ identity, generation, models });
     }).catch(error => {
-      if (active) setResult({ account, generation, models: [], error: (error as Error).message });
+      if (active) setResult({ identity, generation, models: [], error: (error as Error).message });
     });
     return () => { active = false; };
-  }, [enabled, account, generation, attempt]);
-  const current = result?.account === account && result.generation === generation ? result : undefined;
+  }, [cache, enabled, account, identity, thread, generation, attempt]);
+  const current = result?.identity === identity && result.generation === generation ? result : undefined;
+  const models = cache.peek(identity, generation) ?? current?.models;
   return {
-    models: current?.models ?? [],
+    models: models ?? [],
     error: current?.error,
-    loading: enabled && !current,
+    loading: enabled && !models,
     retry: () => setAttempt(previous => previous + 1),
   };
 }
@@ -110,8 +119,11 @@ export function useCatalog(ready: boolean, search: string, project: string, sect
   }, [ready, search, project, section, query, cursor]);
   const refreshList = useRef(refresh);
   refreshList.current = refresh;
+  const lastCapture = useRef(0);
   useEffect(() => {
-    if (!online) return;
+    if (!online) { lastCapture.current = 0; return; }
+    if (Date.now() - lastCapture.current < 12_000) return;
+    lastCapture.current = Date.now();
     let cancelled = false;
     void method("codexm.refreshCatalog", []).then(() => {
       if (!cancelled) void refreshList.current();
@@ -136,24 +148,29 @@ export function useCatalog(ready: boolean, search: string, project: string, sect
 }
 
 function cachedPage(thread: string, cursor?: string) {
-  return method<ChatHistoryPage | null>("codexm.cachedHistory", [{ thread_id: thread, cursor, ...(!cursor && { history_basis: { turns: [] } }) }]).catch(() => null);
+  return method<ChatHistoryPage | null>("codexm.cachedHistory", [{ thread_id: thread, cursor, preview: !cursor }]).catch(() => null);
 }
 
-type HistoryView = { key: string; page?: Transcript; metadata: ChatHistoryUpdate; checkingCache: boolean; refreshing: boolean; older: boolean; dirty?: boolean; navigation: number };
+type HistoryView = {
+  key: string; account?: string; live?: boolean; page?: Transcript; metadata: ChatHistoryUpdate;
+  checkingCache: boolean; refreshing: boolean; older: boolean; dirty?: boolean; missing?: boolean;
+  navigation: number; onAccount?: () => void;
+};
 type OlderPage = { key: string; page: ChatHistoryPage; cursors: string[] };
 
 export function useChatHistory(ready: boolean, chat: ChatThread | null, account: string, online: boolean,
-  principal: string, historyScope: string) {
+  principal: string, historyScope: string, accountReady: boolean) {
   const thread = chat?.id ?? "";
-  const appearanceKey = ready && thread ? `${principal}:${historyScope}:${thread}` : "";
-  const key = appearanceKey ? `${appearanceKey}:${account}` : "";
+  // A transcript belongs to the web principal and chat. Only the live
+  // metadata and native requests depend on the selected execution account.
+  const key = ready && thread ? `${principal}:${historyScope}:${thread}` : "";
   // Speculative pages cannot evict the conversations and older pages the
   // user has already read. Both stores are scoped to the logged-in web user.
   const cache = useMemo(() => ({ viewed: new RecentHistory(4, 4 * 1024 * 1024), prefetched: new RecentHistory(4, 1024 * 1024) }),
     [principal, historyScope]);
   const scope = useRef(cache);
   scope.current = cache;
-  const [current, setCurrent] = useState<{ key: string; history: ChatHistory }>();
+  const [current, setCurrent] = useState<{ key: string; account?: string; history: ChatHistory }>();
   const [appearance, setAppearance] = useState<{ key: string; value: MemberAppearance }>();
   const [error, setError] = useState("");
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -171,7 +188,7 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
     run.page = page;
     const bytes = cache.viewed.retain(id, page);
     cache.prefetched.forget(id);
-    setCurrent({ key: run.key, history: { ...run.metadata, ...page } });
+    setCurrent({ key: run.key, account: run.live ? run.account : undefined, history: { ...run.metadata, ...page } });
     if (previous?.turns !== page.turns || previous?.relayedInputs !== page.relayedInputs ||
       previous?.nextCursor !== page.nextCursor || previous?.sync?.revision !== page.sync?.revision) {
       void saveBrowserHistory(historyScope, id, page, bytes);
@@ -185,7 +202,7 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
     }]).catch(() => null);
     if (!patch || scope.current !== cache) return false;
     const run = view.current;
-    if (cached(chat.id) !== previous || (run?.metadata.thread.id === chat.id && run.page)) return true;
+    if (cached(chat.id) !== previous || (run?.metadata.thread.id === chat.id && (run.page || run.missing))) return true;
     const page = updateTranscript(previous, { ...patch, thread: chat, queue: [], pending: [],
       relayedInputs: previous?.relayedInputs,
       sync: patch.sync && { ...patch.sync, relayDigest: previous?.sync?.relayDigest },
@@ -198,11 +215,11 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
 
   const refresh = useCallback(async () => {
     const run = view.current;
-    if (!run || run.key !== key || run.refreshing || run.checkingCache || !connectionAvailable()) return;
+    if (!run || run.key !== key || !run.account || run.refreshing || run.checkingCache || !connectionAvailable()) return;
     run.refreshing = true;
     try {
       const read = (page?: Transcript) => call<ChatHistoryUpdate>("web.history", {
-        thread_id: thread, account, history_basis: transcriptBasis(page),
+        thread_id: thread, account: run.account, history_basis: transcriptBasis(page),
       });
       let update = await read(run.page);
       if (view.current !== run) return;
@@ -214,6 +231,8 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
       }
       if (!page) throw new Error("변경된 채팅 이력을 불러오지 못했습니다.");
       const { turns: _changes, nextCursor: _cursor, sync: _sync, relayedInputs: _relay, ...metadata } = update;
+      run.missing = false;
+      run.live = true;
       run.metadata = { ...metadata, queue: update.queue ?? [], pending: update.pending ?? [] };
       publish(run, thread, page);
       lastRead.current = Date.now();
@@ -221,6 +240,7 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
     } catch (reason) {
       if (view.current === run && connectionAvailable()) {
         if ((reason as { error?: string }).error === "chat_not_found") {
+          run.missing = true;
           run.page = undefined;
           run.navigation++;
           setOlderPage(undefined);
@@ -238,7 +258,7 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
         void refresh();
       }
     }
-  }, [key, thread, account, cache, historyScope, publish]);
+  }, [key, thread, cache, historyScope, publish]);
 
   // A mutation may finish while an earlier read is still in flight. Follow it
   // with one fresh read, even if several notifications arrive together.
@@ -263,26 +283,42 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
     };
     view.current = run;
     if (run.page) {
-      publish(run, thread, run.page);
-      void refresh();
-    } else {
-      run.checkingCache = true;
-      void (async () => {
-        try {
-          const local = await readBrowserHistory(historyScope, thread);
-          if (view.current !== run) return;
-          if (local && !run.page) publish(run, thread, local);
-          if (!run.page && connectionAvailable()) {
-            const page = await cachedPage(thread);
-            if (view.current === run && page && !run.page) publish(run, thread, page);
-          }
-        } finally {
-          run.checkingCache = false;
-          if (view.current === run) void refresh();
-        }
-      })();
+      cache.viewed.retain(thread, run.page);
+      cache.prefetched.forget(thread);
     }
-    return () => { view.current = null; };
+    let mongo: ReturnType<typeof setTimeout> | undefined, deadline: ReturnType<typeof setTimeout> | undefined;
+    if (!run.page) {
+      // Give local storage a short head start, without letting a blocked
+      // IndexedDB transaction or a slow Mongo read stall native reconciliation.
+      run.checkingCache = true;
+      let requested = false;
+      const release = () => {
+        if (view.current !== run || !run.checkingCache) return;
+        run.checkingCache = false;
+        clearTimeout(deadline);
+        void refresh();
+      };
+      const preview = (page?: Transcript | null) => {
+        if (view.current !== run || run.missing) return;
+        if (page && !run.page) publish(run, thread, page);
+        release();
+      };
+      const server = () => {
+        if (requested || view.current !== run || run.page || run.missing) return;
+        requested = true;
+        if (connectionAvailable()) void cachedPage(thread).then(preview);
+        else release();
+      };
+      mongo = setTimeout(server, 180);
+      deadline = setTimeout(release, 600);
+      void readBrowserHistory(historyScope, thread).then(local => local ? preview(local) : server());
+    }
+    return () => {
+      clearTimeout(mongo);
+      clearTimeout(deadline);
+      view.current?.onAccount?.();
+      view.current = null;
+    };
   }, [ready, key, thread, cache, cached, historyScope, publish, refresh]);
 
   useEffect(() => {
@@ -290,15 +326,15 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
     let stop: (() => void) | undefined;
     const changed = () => { if (!document.hidden) invalidate(); };
     const updateAppearance = ({ colors, legacy }: Partial<MemberAppearance>) => setAppearance(previous => {
-      const saved = previous?.key === appearanceKey ? previous.value : emptyMemberAppearance;
-      return { key: appearanceKey, value: { colors: colors ?? saved.colors, legacy: legacy ?? saved.legacy } };
+      const saved = previous?.key === key ? previous.value : emptyMemberAppearance;
+      return { key, value: { colors: colors ?? saved.colors, legacy: legacy ?? saved.legacy } };
     });
     const visible = () => {
       if (document.hidden) { stop?.(); stop = undefined; return; }
       stop ??= watchChatHistory(thread, changed, updateAppearance);
-      invalidate();
+      void refresh();
     };
-    visible();
+    if (!document.hidden) stop = watchChatHistory(thread, changed, updateAppearance);
     // Queue/approval state can change outside Mongo, and some new or active
     // threads have no stable revision. Reconcile only the visible selected chat.
     const timer = setInterval(() => {
@@ -311,7 +347,23 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
     }, 2500);
     document.addEventListener("visibilitychange", visible);
     return () => { stop?.(); clearInterval(timer); document.removeEventListener("visibilitychange", visible); };
-  }, [key, appearanceKey, online, thread, refresh, invalidate]);
+  }, [key, online, thread, refresh, invalidate]);
+
+  useEffect(() => {
+    const run = view.current;
+    if (!run || !online || !accountReady || !selected.current) return;
+    if (run.account && run.account !== account) {
+      // A late reply for the previous account cannot replace this view.
+      view.current = { ...run, account, live: false, checkingCache: false, refreshing: false, dirty: false, older: false,
+        metadata: { thread: selected.current, queue: [], pending: [] } };
+      setLoadingOlder(false);
+      setError("");
+    } else {
+      run.account = account;
+      run.onAccount?.();
+    }
+    if (!document.hidden) void refresh();
+  }, [key, account, accountReady, online, refresh]);
 
   const showLatestPage = useCallback(() => {
     if (view.current) { view.current.navigation++; view.current.older = false; }
@@ -332,8 +384,21 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
     run.older = true;
     setLoadingOlder(true);
     try {
-      const { turns, nextCursor } = await cachedPage(thread, cursor) ??
-        await call<ChatHistoryPage>("web.history", { thread_id: thread, account, cursor });
+      // The preview can be read and paged before the account subscription
+      // arrives. Only a native cache miss needs the confirmed login.
+      const saved = await cachedPage(thread, cursor);
+      if (view.current !== run || run.navigation !== navigation) return false;
+      if (!saved && !run.account) {
+        await new Promise<void>(resolve => {
+          const timer = setTimeout(resolve, 12_000);
+          run.onAccount = () => { clearTimeout(timer); resolve(); };
+        });
+        run.onAccount = undefined;
+        if (view.current !== run || run.navigation !== navigation) return false;
+        if (!run.account) throw new Error("계정 확인 후 이전 메시지를 다시 불러와 주세요.");
+      }
+      const { turns, nextCursor } = saved ??
+        await call<ChatHistoryPage>("web.history", { thread_id: thread, account: run.account, cursor });
       if (view.current !== run || run.navigation !== navigation ||
           (!past && run.page?.nextCursor !== cursor)) return false;
       if (nextCursor === cursor) throw new Error("이전 대화 페이지를 확인할 수 없습니다.");
@@ -361,7 +426,7 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
         setLoadingOlder(false);
       }
     }
-  }, [key, thread, account, past, publish, showLatestPage]);
+  }, [key, thread, past, publish, showLatestPage]);
 
   function forget(id: string) {
     cache.viewed.forget(id);
@@ -370,8 +435,10 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
     if (view.current?.metadata.thread.id === id) view.current = null;
   }
   const warm = key ? cached(thread) : undefined;
-  const history = key && current?.key === key ? current.history : warm && chat ? { ...warm, thread: chat, queue: [], pending: [] } : undefined;
-  return { history, appearance: appearance?.key === appearanceKey ? appearance.value : emptyMemberAppearance,
+  const history = key && current?.key === key && (!current.account || current.account === account) ? current.history :
+    warm && chat ? { ...warm, thread: chat, queue: [], pending: [] } : undefined;
+  return { history, appearance: appearance?.key === key ? appearance.value : emptyMemberAppearance,
+    syncing: !!history && online && !error && (current?.key !== key || current.account !== account),
     error, loading: !!key && !history && !error, loadingOlder, olderRevision, refresh: invalidate,
     loadOlder: () => browsePage(false), newer: () => browsePage(true), past, showLatestPage, forget, prefetch };
 }

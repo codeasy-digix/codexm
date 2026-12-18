@@ -1,19 +1,28 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { call } from "../../client/data";
 import type { AccountLimits as Limits } from "../contracts/web";
+import { AccountReads } from "./account-reads";
 import { UsageDialog } from "./UsageDialog";
 
-export function AccountLimits({ account, label, online }: { account: string; label: string; online: boolean }) {
-  const [limits, setLimits] = useState<Limits>();
+export function usageCache() {
+  return new AccountReads<Limits>(60_000, value => !value.loading);
+}
+
+export function AccountLimits({ account, label, online, cache, identity, generation }: {
+  account: string; label: string; online: boolean; cache: AccountReads<Limits>; identity: string; generation?: number;
+}) {
+  const [saved, setLimits] = useState<{ generation?: number; value: Limits }>();
+  const limits = cache.peek(identity, generation) ?? (saved?.generation === generation ? saved?.value : undefined);
   const [open, setOpen] = useState(false);
-  const [checking, setChecking] = useState(true);
+  const [checking, setChecking] = useState(!limits);
   const [error, setError] = useState(false);
   const [refreshAttempt, setRefreshAttempt] = useState(0);
+  const refreshed = useRef(0);
   useEffect(() => {
     if (!online) return;
     let stopped = false;
     let pending = false;
-    let force = refreshAttempt > 0;
+    if (!cache.peek(identity, generation)) setChecking(true);
     let timer: ReturnType<typeof setTimeout>;
     const refresh = async () => {
       if (stopped || pending || document.visibilityState === "hidden") return;
@@ -21,14 +30,16 @@ export function AccountLimits({ account, label, online }: { account: string; lab
       pending = true;
       let delay = 60_000;
       try {
-        const value = await call<Limits>("web.usage", { account, refresh_usage: force });
-        force = false;
+        const force = refreshAttempt !== refreshed.current;
+        refreshed.current = refreshAttempt;
+        const value = await cache.read(identity, generation, () =>
+          call<Limits>("web.usage", { account, refresh_usage: force }), force);
         if (!stopped) {
           setChecking(value.loading);
           setError(false);
-          if (!value.loading) setLimits(value);
+          if (!value.loading) setLimits({ generation, value });
         }
-        if (value.loading) delay = 1_500;
+        delay = value.loading ? 1_500 : Math.max(1000, cache.remaining(identity));
       } catch {
         if (!stopped) {
           setChecking(false);
@@ -46,7 +57,7 @@ export function AccountLimits({ account, label, online }: { account: string; lab
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [account, online, refreshAttempt]);
+  }, [account, online, cache, identity, generation, refreshAttempt]);
 
   function refresh() {
     setChecking(true);
@@ -54,7 +65,7 @@ export function AccountLimits({ account, label, online }: { account: string; lab
   }
 
   return <>
-    <button type="button" className="account-limits" aria-label="사용량 및 리셋 쿠폰" aria-haspopup="dialog"
+    <button type="button" className="account-limits" aria-label="사용량 및 리셋 쿠폰" aria-haspopup="dialog" aria-busy={checking}
       aria-description={`5시간 ${remainingLabel(limits?.fiveHour)}, 주간 ${remainingLabel(limits?.week)}`}
       title="다음 초기화 일정과 리셋 쿠폰 보기" onClick={() => setOpen(true)}>
       <LimitBar label="5h" description="5시간" remaining={limits?.fiveHour} loading={checking} />
@@ -82,6 +93,8 @@ function LimitBar({ label, description, remaining, loading }: {
     {remaining == null
       ? <span className="limit-track" aria-hidden="true" />
       : <meter aria-label={name} aria-valuetext={`${remaining}% 남음`} min={0} max={100} value={remaining} />}
-    <span aria-label={remaining == null ? `${name} ${unknown}` : undefined}>{remaining == null ? "—" : `${remaining}%`}</span>
+    <span aria-label={remaining == null ? `${name} ${unknown}` : undefined}>{remaining == null
+      ? loading ? <i className="part-spinner" aria-hidden="true" /> : "—"
+      : `${remaining}%`}</span>
   </span>;
 }

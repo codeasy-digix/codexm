@@ -75,14 +75,14 @@ export function TurnSettings({ chat, models, loading, disabled, modelError, retr
 
   return <>
     <HeaderPicker label="모델" value={selectedModel?.model ?? ""} options={modelOptions} disabled={disabled || !models.length}
-      placeholder={loading ? "불러오는 중…" : selection.model || chat.model || "모델"}
+      loading={loading} placeholder={loading ? "모델" : selection.model || chat.model || "모델"}
       onChange={value => pickModel(value === inheritedModel?.model ? "" : value)} />
     <button type="button" className="fast-toggle" aria-label="Fast 모드" aria-pressed={fastOn}
       disabled={disabled || !fastAvailable} title={fastAvailable ? "다음 CodexM 턴의 Fast 모드" :
         fastFallback ? "이 모델은 표준 속도로 실행합니다." : "이 모델에서 Fast를 사용할 수 없습니다."}
       onClick={() => onSelectionChange({ fast: !selection.fast })}>Fast {fastOn ? "On" : "Off"}</button>
     <HeaderPicker label="Reasoning effort" value={effort ?? ""} options={effortOptions} disabled={disabled || !efforts.length}
-      placeholder={effort ? effortLabel(effort) : "Effort"}
+      loading={loading} placeholder={effort ? effortLabel(effort) : "Effort"}
       onChange={value => pickEffort(value === compatibleInheritedEffort ? "" : value)} />
     {error && <p className="turn-settings-note inline-error" role="alert">{error}</p>}
     {modelError && <p className="turn-settings-note" role="status">모델 목록을 불러오지 못했습니다. <button type="button" className="text-button" onClick={retryModels}>다시 시도</button></p>}

@@ -104,6 +104,15 @@ export class ChatHistoryCache {
     }
   }
 
+  // The authorized head is a display snapshot, just like IndexedDB. Do not
+  // wait for the writer, a backfill, or a native revision read to paint it.
+  // web.history reconciles this revision and supplies all execution metadata.
+  async preview(thread: string): Promise<ChatHistoryPage | null> {
+    const saved = await this.load(pageKey({ thread_id: thread }));
+    if (!saved || saved.thread !== thread || !revisionPattern.test(saved.revision)) return null;
+    return pageDelta(saved.page, saved.revision, { turns: [] });
+  }
+
   async peek(params: Record<string, unknown>, nativeVersion: (thread: string) => Promise<string>) {
     const key = pageKey(params);
     const saved = await this.load(key);
