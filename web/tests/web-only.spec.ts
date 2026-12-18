@@ -247,7 +247,7 @@ test("question exports preserve Markdown while the reply streams", async ({ page
   await expect(stop).toHaveCount(0);
 });
 
-test("iPhone Return inserts a line break and the chat runs from the button", async ({ browser }) => {
+test("iPhone Return selects an open command and otherwise inserts a line break", async ({ browser }) => {
   const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   const context = await browser.newContext(devices["iPhone 15"]);
   try {
@@ -264,11 +264,19 @@ test("iPhone Return inserts a line break and the chat runs from the button", asy
     const editor = page.getByLabel("메시지", { exact: true });
     const run = page.getByRole("button", { name: "즉시 실행", exact: true });
     await expect(editor).toHaveAttribute("enterkeyhint", "enter");
-    await editor.fill("/status");
-    await expect(page.getByRole("listbox", { name: "명령과 스킬" }).getByRole("option")).toBeVisible();
+    const goal = page.getByRole("button", { name: "목표 지정 제거", exact: true });
+    await editor.fill("이 요청의 /goal");
+    await expect(page.getByRole("listbox", { name: "명령과 스킬" }).getByRole("option", { name: /^\/goal/ })).toBeVisible();
     await editor.press("Enter");
-    await expect(editor).toHaveValue("/status\n");
+    await expect(goal).toBeVisible();
+    await expect(editor).toHaveValue("이 요청의 ");
     await expect(dialog).toHaveCount(0);
+    await goal.tap();
+
+    await editor.fill("/goal");
+    await editor.press("Shift+Enter");
+    await expect(editor).toHaveValue("/goal\n");
+    await expect(goal).toHaveCount(0);
 
     await editor.fill("아이폰 첫째 줄");
     await editor.press("Enter");
@@ -279,6 +287,49 @@ test("iPhone Return inserts a line break and the chat runs from the button", asy
     await expect(run).not.toHaveAttribute("aria-keyshortcuts", "Enter");
     await run.click();
     await expect.poll(() => prompt.textContent()).toBe("아이폰 첫째 줄\n둘째 줄");
+  } finally {
+    await context.close();
+  }
+});
+
+test("iPhone can tap goal over the transcript even if the keyboard loses focus", async ({ browser }) => {
+  const { thread } = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const context = await browser.newContext(devices["iPhone 15"]);
+  try {
+    const page = await context.newPage();
+    await openFixture(page, url + "/chat/" + thread);
+    const editor = page.getByLabel("메시지", { exact: true });
+    const menu = page.getByRole("listbox", { name: "명령과 스킬" });
+    const option = menu.getByRole("option", { name: /^\/goal/ });
+    const chip = page.getByRole("button", { name: "목표 지정 제거", exact: true });
+    await expect(page.locator(".message-scroll .user-message").first()).toBeVisible();
+    await editor.fill("/");
+    await expect(option).toBeVisible();
+    await option.evaluate(button => {
+      button.addEventListener("pointerup", () => {
+        document.querySelector<HTMLTextAreaElement>(".composer textarea")?.blur();
+      }, { once: true });
+    });
+    const optionRect = (await option.boundingBox())!;
+    const transcript = (await page.locator(".message-scroll").boundingBox())!;
+    const x = optionRect.x + optionRect.width / 2;
+    const y = optionRect.y + optionRect.height / 2;
+    expect(y).toBeGreaterThan(transcript.y);
+    expect(y).toBeLessThan(transcript.y + transcript.height);
+    await page.touchscreen.tap(x, y);
+    await expect(chip).toBeVisible();
+    await expect(menu).toBeHidden();
+    await expect(editor).toBeFocused();
+
+    await chip.tap();
+    await editor.fill("/goal");
+    await expect(option).toBeVisible();
+    await editor.evaluate((field: HTMLTextAreaElement) => {
+      field.setRangeText("\n", field.selectionStart, field.selectionEnd, "end");
+      field.dispatchEvent(new InputEvent("input", { inputType: "insertLineBreak", bubbles: true }));
+    });
+    await expect(chip).toBeVisible();
+    await expect(editor).toHaveValue("");
   } finally {
     await context.close();
   }

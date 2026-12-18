@@ -475,6 +475,7 @@ button:hover { background: var(--hover); }
 .folder-entries button { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; overflow-wrap: anywhere; font-size: 13px; }
 .folder-entries li + li { margin-top: 3px; }
 
+.composer-wrap:has(.prompt-menu) { position: relative; z-index: 25; }
 .prompt-editor { position: relative; }
 .prompt-chips { display: flex; flex-wrap: wrap; gap: 5px; padding: 8px 8px 0; }
 .prompt-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 7px; border-color: var(--message-line); background: var(--tint); color: var(--accent); font-size: 11px; }
@@ -486,6 +487,8 @@ button:hover { background: var(--hover); }
   width: min(340px, calc(100% - 10px));
   max-height: min(36dvh, 285px);
   overflow: auto;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y pinch-zoom;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 11px;

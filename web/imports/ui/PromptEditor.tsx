@@ -32,6 +32,7 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
   onCommand: (command: ChatCommand) => void;
   onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 }) {
+  const editor = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const menuID = useId();
   const [range, setRange] = useState<ReturnType<typeof promptMenuRange>>();
@@ -40,8 +41,21 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
   const [available, setAvailable] = useState<ChatSkill[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const composing = useRef(false);
+  const modifiedEnter = useRef(false);
+  const menuOpen = !disabled && !!range;
 
   useEffect(() => { if (disabled) setRange(undefined); }, [disabled]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    // A touch can blur the textarea before the option's click. Dismiss
+    // by the pointer's actual target so this does not remove the option.
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !editor.current?.contains(event.target)) setRange(undefined);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [menuOpen]);
 
   useEffect(() => {
     if (!admin || !requested) return;
@@ -65,6 +79,7 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
       !draft.skills.some(selected => selected.id === skill.id)).map(skill => ({ ...skill, kind: "skill" as const })) : []),
   ];
   const position = Math.min(cursor, Math.max(0, entries.length - 1));
+  const choice = entries[position];
   const predicted = !disabled && !draft.text && !draft.pending ? suggestion : undefined;
 
   function updateRange(text: string, caret: number) {
@@ -89,15 +104,13 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
       return;
     }
     onChange(next);
-    requestAnimationFrame(() => {
-      field.current?.focus();
-      field.current?.setSelectionRange(start, start);
-    });
+    field.current?.focus({ preventScroll: true });
+    requestAnimationFrame(() => field.current?.setSelectionRange(start, start));
   }
 
   function keyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === "Enter") modifiedEnter.current = event.shiftKey || event.metaKey || event.ctrlKey || event.altKey;
     if (disabled || composing.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (enterInsertsNewline && event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) return;
     if (range && event.key === "Escape") {
       event.preventDefault();
       setRange(undefined);
@@ -114,10 +127,11 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
       }
       if (event.key === "Enter" || event.key === "Tab") {
         event.preventDefault();
-        if (!event.repeat) pick(entries[position]);
+        if (!event.repeat) pick(choice);
         return;
       }
     }
+    if (enterInsertsNewline && event.key === "Enter" && !event.metaKey && !event.ctrlKey && !event.altKey) return;
     if (predicted && event.key === "Tab" && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault();
       if (!event.repeat) onChange({ ...draft, text: predicted });
@@ -126,7 +140,9 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
     onKeyDown(event);
   }
 
-  return <div className="prompt-editor" aria-busy={disabled}>
+  return <div ref={editor} className="prompt-editor" aria-busy={disabled} onBlur={event => {
+    if (event.relatedTarget && !editor.current?.contains(event.relatedTarget)) setRange(undefined);
+  }}>
     {(draft.goal || draft.plan || draft.skills.length > 0) && <div className="prompt-chips" aria-label="적용할 명령과 스킬">
       {draft.goal && <button type="button" className="prompt-chip" aria-label="목표 지정 제거" disabled={disabled} onClick={() =>
         onChange({ ...draft, goal: false, pending: undefined })}>/goal <span aria-hidden="true">×</span></button>}
@@ -142,25 +158,35 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
       aria-description={predicted ? "Tab을 눌러 Codex의 다음 입력 제안을 작성창에 넣습니다." : undefined}
       aria-autocomplete="list" aria-controls={!disabled && range ? menuID : undefined}
       aria-activedescendant={!disabled && range && entries.length ? `${menuID}-${position}` : undefined}
-      rows={2} enterKeyHint={enterInsertsNewline ? "enter" : "send"} onBlur={() => setRange(undefined)}
+      rows={2} enterKeyHint={enterInsertsNewline ? "enter" : "send"}
       onCompositionStart={() => { composing.current = true; setRange(undefined); }}
       onCompositionEnd={event => {
         composing.current = false;
         updateRange(event.currentTarget.value, event.currentTarget.selectionStart);
       }}
       onChange={event => {
+        const native = event.nativeEvent as InputEvent;
+        const allowNewline = modifiedEnter.current;
+        modifiedEnter.current = false;
+        // Software keyboards can insert a line break without a keydown.
+        if (menuOpen && choice && !allowNewline && !composing.current && !native.isComposing &&
+            (native.inputType === "insertLineBreak" || native.inputType === "insertParagraph")) {
+          pick(choice);
+          return;
+        }
         const text = event.target.value;
         onChange({ ...draft, text, pending: undefined });
         updateRange(text, event.target.selectionStart);
       }}
       onClick={event => updateRange(event.currentTarget.value, event.currentTarget.selectionStart)}
       onKeyUp={event => {
+        if (event.key === "Enter") modifiedEnter.current = false;
         if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) updateRange(event.currentTarget.value, event.currentTarget.selectionStart);
       }}
       onKeyDown={keyDown} />
     {!disabled && range && <div className="prompt-menu" id={menuID} role="listbox" aria-label={range.prefix === "$" ? "스킬" : "명령과 스킬"}>
       {entries.map((item, index) => <button type="button" id={`${menuID}-${index}`} role="option"
-        key={item.kind + item.id} tabIndex={-1} aria-selected={index === position} onPointerDown={event => event.preventDefault()}
+        key={item.kind + item.id} tabIndex={-1} aria-selected={index === position} onMouseDown={event => event.preventDefault()}
         onClick={() => pick(item)}>
         <strong>{item.kind === "skill" ? "$" : "/"}{item.name}</strong>{item.description && <small>{item.description}</small>}
       </button>)}
