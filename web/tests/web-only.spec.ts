@@ -46,7 +46,7 @@ test("the mobile copy button puts the full Markdown export on the clipboard", as
     const recordedTime = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/;
     for (const message of [turn.locator(".user-message"), turn.locator(".assistant-message.markdown").last()]) {
       await expect(message.locator("time")).toHaveAttribute("datetime", recordedTime);
-      await expect(message.locator("time")).toHaveText(/^\d\d:\d\d$/);
+      await expect(message.locator("time")).toHaveText(/^\d{4}\. \d{2}\. \d{2}\. \d{2}:\d{2}$/);
     }
     const markdownFile = page.waitForEvent("download");
     await turn.getByRole("button", { name: "답변 Markdown 다운로드", exact: true }).tap();

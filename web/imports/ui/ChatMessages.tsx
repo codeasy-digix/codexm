@@ -151,14 +151,16 @@ function MemberBadge({ author, color, thread, admin }: MemberLabel) {
   </div>;
 }
 
-const messageClock = new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+const messageDateTime = new Intl.DateTimeFormat("ko-KR", {
+  year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
 const fullMessageTime = new Intl.DateTimeFormat("ko-KR", { dateStyle: "medium", timeStyle: "medium", hourCycle: "h23" });
 
 function MessageTime({ at }: { at?: number | null }) {
   if (!at || at < 0) return null;
   const date = new Date(at);
   if (!Number.isFinite(date.getTime())) return null;
-  return <time className="message-time" dateTime={date.toISOString()} title={fullMessageTime.format(date)}>{messageClock.format(date)}</time>;
+  return <time className="message-time" dateTime={date.toISOString()} title={fullMessageTime.format(date)}>{messageDateTime.format(date)}</time>;
 }
 
 function UserMessage({ thread, id, title, text, at, attachments, member }: {
