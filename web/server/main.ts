@@ -22,6 +22,7 @@ import { readChatDefaults, readThreadSettings, saveChatDefaults, saveThreadSetti
 import { isMemberParticipant, memberColorPattern, memberPrincipalPattern, readLegacyMemberAuthors,
   readMemberColors, saveMemberColor } from "./member-appearance";
 import { answerPDF, maxAnswerBytes } from "./answer-pdf";
+import { HostUsageSampler } from "./host-usage";
 
 const origin = new URL(process.env.ROOT_URL || "http://127.0.0.1:4317").origin;
 const state = process.env.CODEXM_WEB_STATE;
@@ -589,6 +590,25 @@ Meteor.publish("codexm.chatSettings", async function (thread: string) {
   this.added("codexm_chat_settings", id, { values });
   chatSettingsChanges.on(id, changed);
   this.onStop(() => chatSettingsChanges.off(id, changed));
+  this.ready();
+});
+
+const hostUsage = new HostUsageSampler();
+Meteor.publish("codexm.hostUsage", function () {
+  const { principal, browser } = identity(this.connection.id);
+  if (principal !== webAdmin) throw new Meteor.Error("forbidden");
+  if (process.platform !== "darwin") { this.ready(); return; }
+  this.added("codexm_host_usage", "local", { values: hostUsage.snapshot });
+  this.onStop(hostUsage.subscribe(values => {
+    try {
+      const current = identity(this.connection.id);
+      if (current.principal === principal && current.browser === browser) {
+        this.changed("codexm_host_usage", "local", { values });
+        return;
+      }
+    } catch { /* The browser may have signed out. */ }
+    this.error(new Meteor.Error("authentication_required"));
+  }));
   this.ready();
 });
 

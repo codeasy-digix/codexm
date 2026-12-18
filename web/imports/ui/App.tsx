@@ -12,6 +12,7 @@ import { ChatRequest } from "./ChatRequest";
 import { Composer } from "./Composer";
 import { GUIQuitDialog } from "./GUIQuitDialog";
 import { HeaderPicker } from "./HeaderPicker";
+import { HostUsage } from "./HostUsage";
 import { Modal } from "./Modal";
 import { TurnSettings } from "./TurnSettings";
 import { readChatShortcuts } from "./chat-shortcuts";
@@ -427,7 +428,14 @@ export function App() {
       <header className="chat-header"><button className="menu-toggle" type="button"
         aria-label={desktop ? (sidebarOpen ? "채팅 목록 접기" : "채팅 목록 열기") : (sidebarOpen ? "메뉴 닫기" : "메뉴 열기")}
         aria-controls="chat-sidebar" aria-expanded={sidebarOpen} aria-keyshortcuts={`${platformModifier}+B`}
-        title={`채팅 목록 · ${sidebarShortcut}`} onClick={toggleSidebar}>☰</button><div className="chat-heading"><h1>{chat?chatTitle(chat):"새로운 작업"}</h1>{access.admin && <small>{chat?.cwd||"로컬 채팅 · 내 프로젝트"}</small>}</div>
+        title={`채팅 목록 · ${sidebarShortcut}`} onClick={toggleSidebar}>☰</button>
+        <div className="chat-heading">
+          <div className="chat-title-row">
+            <h1>{chat ? chatTitle(chat) : "새로운 작업"}</h1>
+            {access.admin && <HostUsage online={access.online} />}
+          </div>
+          {access.admin && <small>{chat?.cwd || "로컬 채팅 · 내 프로젝트"}</small>}
+        </div>
         <div className={`chat-header-controls${chat && !isArchived ? " has-turn-settings" : ""}`}>
           {access.admin && <div className="account-header">
             <div className="account-actions-row">

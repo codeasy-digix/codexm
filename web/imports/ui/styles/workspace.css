@@ -120,6 +120,16 @@ button:hover { background: var(--hover); }
 .sidebar-footer { border-color: var(--line); }
 .sections button[aria-pressed="true"], .sidebar button.selected { background: var(--row-current); color: var(--accent); }
 .chat-header-controls select { color: inherit; }
+.chat-title-row { display: flex; align-items: baseline; gap: 8px; }
+.chat-title-row h1 { min-width: 0; }
+.host-usage {
+  flex: none;
+  min-width: 18ch;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .assistant-message, .empty-conversation h2 { color: inherit; }
 .commentary-message { color: var(--commentary-text); font-size: 13px; }
 .commentary-message blockquote { color: inherit; }
