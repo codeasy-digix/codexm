@@ -1780,3 +1780,39 @@ test("usage bars open a mobile schedule and redeem only the confirmed coupon", a
     expect(box.x + box.width).toBeLessThanOrEqual(320);
   } finally { await context.close(); }
 });
+
+test("sending while reading keeps the visible message until the reader jumps to the bottom", async ({ page }) => {
+  const { thread } = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  await openFixture(page, url + "/chat/" + thread);
+  const transcript = page.getByLabel("대화 내용", { exact: true });
+  const marker = transcript.getByText("페이지 이력 22", { exact: true });
+  const jump = page.getByRole("button", { name: "맨 아래로", exact: true });
+  const input = page.getByRole("textbox", { name: "메시지", exact: true });
+  const offset = () => marker.evaluate(el =>
+    el.getBoundingClientRect().top - el.closest(".message-scroll")!.getBoundingClientRect().top);
+  await expect(input).toBeEditable();
+  await marker.evaluate(el => {
+    const pane = el.closest(".message-scroll")!;
+    pane.scrollTop += el.getBoundingClientRect().top - pane.getBoundingClientRect().top - 40;
+  });
+  await expect(jump).toBeVisible();
+  const before = await offset();
+  expect(Math.abs(before - 40)).toBeLessThan(2);
+  const displacement = async () => Math.abs(await offset() - before);
+
+  async function send(button: string, text: string) {
+    await input.fill(text);
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await expect(input).toHaveValue("");
+    const turn = transcript.locator("article.turn").filter({ has: page.getByText(text, { exact: true }) });
+    await expect(turn.getByRole("heading", { name: "작업을 확인했습니다" })).toBeAttached();
+  }
+  await send("즉시 실행", "READING_POSITION_DIRECT");
+  await expect.poll(displacement).toBeLessThan(2);
+  await send("큐에 추가", "READING_POSITION_QUEUE");
+  await expect.poll(displacement).toBeLessThan(2);
+  await jump.click();
+  await send("즉시 실행", "READING_POSITION_FOLLOW");
+  await expect.poll(() => transcript.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(3);
+  await expect(jump).toHaveCount(0);
+});

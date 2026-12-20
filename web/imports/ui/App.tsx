@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { authenticate, call, exchange, login, reconnect, useAccess, useStateData } from "../../client/data";
 import { isNotificationEntry, notificationRouteEvent } from "../../client/notification-route";
 import { chatIdFromPath, chatPath, chatTitle, inheritTurnSelection, mergeLiveTurn, queueModifierForPlatform, resolveTurnSelection, type Catalog, type ChatActivity, type ChatCommand, type ChatThread } from "../contracts/web";
@@ -18,7 +18,7 @@ import { TurnSettings } from "./TurnSettings";
 import { readChatShortcuts } from "./chat-shortcuts";
 import { useCatalog, useChatActivity, useChatHistory, useChatModels } from "./chat-hooks";
 import { useChatSettings } from "./chat-settings";
-import { useChatViewport } from "./chat-viewport";
+import { useChatViewport, type SavedView } from "./chat-viewport";
 import { useHistoryPrefetch } from "./history-prefetch";
 import { forgetLastChat, readLastChat, rememberLastChat } from "./last-chat";
 import { useMobileSidebarSwipe } from "./sidebar-swipe";
@@ -103,7 +103,9 @@ export function App() {
   const newChatReady = defaultsLoaded && !!catalog && (!project || !!selectedProject);
   // Enqueue the small status sample before live history and file discovery.
   const activity = useChatActivity(ready, selected?.id || "", readAccount, settingsLoaded);
-  const chatState=useChatHistory(ready, selected, readAccount, access.online, access.principal, access.historyScope, settingsLoaded);
+  const viewed = useRef(new Map<string, SavedView>());
+  const readingEarlier = useCallback((id: string) => viewed.current.get(id)?.bottom === false, []);
+  const chatState = useChatHistory(ready, selected, readAccount, access.online, access.principal, access.historyScope, settingsLoaded, readingEarlier);
   const history=chatState.history?.thread.id===selected?.id?chatState.history:undefined;
   const displayTurns = chatState.past?.page.turns ?? history?.turns;
   const olderCursor = (chatState.past?.page ?? history)?.nextCursor;
@@ -130,8 +132,8 @@ export function App() {
   const projectNames = new Map<string, number>();
   for (const p of projects) projectNames.set(p.name, (projectNames.get(p.name) ?? 0) + 1);
   const workspace = useRef<HTMLDivElement>(null);
-  const { scroll, viewed, showLatest, toLatest, onScroll, loadOlder } = useChatViewport(
-    selected, !!history, chatState.olderRevision, olderCursor ? chatState.loadOlder : undefined, chatState.past?.cursors.at(-1),
+  const { scroll, showLatest, toLatest, onScroll, loadOlder } = useChatViewport(
+    viewed, selected, !!history, chatState.olderRevision, olderCursor ? chatState.loadOlder : undefined, chatState.past?.cursors.at(-1),
   );
   useMobileSidebarSwipe(workspace, ready && !desktop && !dialog && !menu, sidebar, setSidebar);
   const first=new Date().getHours()<12?"무엇부터 시작할까요?":"어떤 작업을 이어갈까요?";
@@ -203,7 +205,10 @@ export function App() {
       const { changed } = (event as CustomEvent<{ changed: boolean }>).detail;
       const id = chatIdFromPath(location.pathname);
       restoringChat.current = "";
-      if (id) toLatest(id);
+      if (id) {
+        if (id === threadId) chatState.showLatestPage();
+        toLatest(id);
+      }
       if (changed || location.pathname !== path) onPopState();
       else if (id && openError) setOpenAttempt(attempt => attempt + 1);
       setSidebar(false);
@@ -217,7 +222,7 @@ export function App() {
       window.removeEventListener("popstate", onPopState);
       window.removeEventListener(notificationRouteEvent, onNotification);
     };
-  }, [openError, path, toLatest, viewed]);
+  }, [openError, path, threadId, chatState.showLatestPage, toLatest, viewed]);
   useEffect(() => {
     if (!access.online || !threadId || selected) return;
     let current = true;
@@ -515,7 +520,7 @@ export function App() {
               : <p className="loading-message" role="status"><i className="part-spinner" aria-hidden="true" /> 채팅을 불러오는 중…</p>}
           </div>:assigned ? <p role="status">지정된 채팅을 여는 중…</p> : <div className="welcome"><span className="welcome-mark">C</span><p className="eyebrow">CODEXM · LOCAL WORKSPACE</p><h2>{first}</h2><p>최근 채팅을 이어가거나,<br/>프로젝트에서 새 작업을 시작하세요.</p><button className="primary" disabled={!newChatReady} onClick={()=>openDialog({kind:"new"})}>＋ 새 채팅 시작</button></div>}
         </div>
-        {selected && showLatest && <button type="button" className="chat-to-latest" aria-label="맨 아래로" title="맨 아래로"
+        {selected && (showLatest || !!chatState.past) && <button type="button" className="chat-to-latest" aria-label="맨 아래로" title="맨 아래로"
           aria-controls="chat-transcript" onClick={() => {
             if (chatState.past) chatState.showLatestPage();
             toLatest(selected.id);
@@ -554,8 +559,8 @@ export function App() {
         onCommand={command => openDialog({ kind: "command", chat, command, account })}
         onQueueChanged={() => void chatState.refresh()}
         onSent={id => {
-          if (chatState.past) chatState.showLatestPage();
-          toLatest(chat.id);
+          // The viewport follows new messages only while the reader is at the bottom.
+          // A send acknowledgement must not change the current page or reading position.
           if (id && id !== chat.id) {
             navigate(id, true);
           } else {

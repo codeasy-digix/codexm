@@ -159,7 +159,7 @@ type HistoryView = {
 type OlderPage = { key: string; page: ChatHistoryPage; cursors: string[] };
 
 export function useChatHistory(ready: boolean, chat: ChatThread | null, account: string, online: boolean,
-  principal: string, historyScope: string, accountReady: boolean) {
+  principal: string, historyScope: string, accountReady: boolean, readingEarlier: (id: string) => boolean) {
   const thread = chat?.id ?? "";
   // A transcript belongs to the web principal and chat. Only the live
   // metadata and native requests depend on the selected execution account.
@@ -230,6 +230,14 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
         page = updateTranscript(run.page, update);
       }
       if (!page) throw new Error("변경된 채팅 이력을 불러오지 못했습니다.");
+      // When a new turn pushes the combined history over its memory limit,
+      // keep the one window being read as an older page. An empty cursor
+      // trail keeps the viewport anchor and leads directly back to live data.
+      const previous = run.page;
+      if (previous && readingEarlier(thread) && page.nextCursor &&
+          previous.turns.findIndex(turn => turn.id === page.turns[0]?.id) > 0) {
+        setOlderPage(current => current ?? { key, page: previous, cursors: [] });
+      }
       const { turns: _changes, nextCursor: _cursor, sync: _sync, relayedInputs: _relay, ...metadata } = update;
       run.missing = false;
       run.live = true;
@@ -258,7 +266,7 @@ export function useChatHistory(ready: boolean, chat: ChatThread | null, account:
         void refresh();
       }
     }
-  }, [key, thread, cache, historyScope, publish]);
+  }, [key, thread, cache, historyScope, publish, readingEarlier]);
 
   // A mutation may finish while an earlier read is still in flight. Follow it
   // with one fresh read, even if several notifications arrive together.

@@ -1,9 +1,9 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { ChatThread } from "../contracts/web";
 
 type Anchor = { block: Element; inset: number; fraction: number };
 type Layout = { width: number; height: number; extent: number };
-type SavedView = { chat: ChatThread; top: number; bottom: boolean };
+export type SavedView = { chat: ChatThread; top: number; bottom: boolean };
 type View = {
   thread: string;
   page?: string;
@@ -62,10 +62,10 @@ function shouldAlignAfterResize(node: HTMLDivElement, view: View) {
 }
 
 export function useChatViewport(
+  viewed: RefObject<Map<string, SavedView>>,
   chat: ChatThread | null, loaded: boolean, olderRevision: number, fetchOlder?: () => Promise<boolean>, page?: string,
 ) {
   const scroll = useRef<HTMLDivElement>(null);
-  const viewed = useRef(new Map<string, SavedView>());
   const current = useRef<View>({ thread: "", following: true, top: 0 });
   const [awayFromBottom, setAwayFromBottom] = useState("");
 
@@ -79,7 +79,7 @@ export function useChatViewport(
     viewed.current.set(chat.id, { chat, top: view.page ? 0 : view.top, bottom: view.page ? true : view.following });
     if (viewed.current.size > 12) viewed.current.delete(viewed.current.keys().next().value!);
     setAwayFromBottom(nearBottom(node) ? "" : chat.id);
-  }, []);
+  }, [viewed]);
 
   useLayoutEffect(() => {
     const thread = chat?.id ?? "";
@@ -105,7 +105,7 @@ export function useChatViewport(
       align(node, view, true);
       record(node, view, chat, false);
     }
-  }, [chat, loaded, olderRevision, page, record]);
+  }, [chat, loaded, olderRevision, page, record, viewed]);
 
   useLayoutEffect(() => {
     const node = scroll.current;
@@ -164,7 +164,7 @@ export function useChatViewport(
     view.anchor = undefined;
     node.scrollTop = node.scrollHeight;
     if (saved && view.layout) record(node, view, saved.chat, false);
-  }, [record]);
+  }, [record, viewed]);
 
-  return { scroll, viewed, showLatest: Boolean(chat && awayFromBottom === chat.id), toLatest, onScroll, loadOlder };
+  return { scroll, showLatest: Boolean(chat && awayFromBottom === chat.id), toLatest, onScroll, loadOlder };
 }
