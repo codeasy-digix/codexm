@@ -5,6 +5,8 @@ import { chatIdFromPath, chatPath, chatTitle, inheritTurnSelection, mergeLiveTur
 import { emptyChatSettings, type ChatSettings, type ChatSettingsPatch } from "../contracts/chat-settings";
 import { AccountLimits, usageCache } from "./AccountLimits";
 import { ChatActivityLabel } from "./ChatActivity";
+import { downloadConversation } from "./MessageExports";
+import { useRecentSearch } from "./recent-search";
 import { ChatMessages } from "./ChatMessages";
 import { ChatCommandDialog } from "./ChatCommandDialog";
 import { ChatFiles, useChatFiles } from "./ChatFiles";
@@ -71,6 +73,13 @@ export function App() {
   const [formAccount,setFormAccount]=useState("default");
   const catalogState=useCatalog(ready,query,project,section,threadId,access.online);
   const {catalog}=catalogState;
+  const [searchRevision, setSearchRevision] = useState(0);
+  const search = !!query.trim() && !assigned;
+  const recent = useRecentSearch(ready && access.online && search, query, project, section, searchRevision);
+  const matches = recent.current;
+  const [exporting, setExporting] = useState(false);
+  const download = useRef<AbortController | null>(null);
+  useEffect(() => () => download.current?.abort(), [access.principal]);
   const accounts: Catalog["accounts"] = catalog?.accounts || data.snapshot?.accounts || [];
   const defaultAccount = catalog?.defaultAccount || accounts.find(candidate => candidate.default)?.name;
   const defaultLabel = defaultAccount ? `${defaultAccount} (기본)` : "기본 계정";
@@ -153,7 +162,7 @@ export function App() {
   const modelState = useChatModels(ready && access.online && accountAvailable &&
     ((settingsLoaded && !!selected && !isArchived) || dialog?.kind === "settings"), account, history?.loginGeneration, accountKey, threadId);
   const displayChats = useMemo(() => catalog?.threads ?? [], [catalog?.threads]);
-  useHistoryPrefetch(chatList, displayChats, threadId, sidebarOpen, ready && access.online, access.principal, chatState.prefetch);
+  useHistoryPrefetch(chatList, displayChats, threadId, sidebarOpen, ready && access.online && !search, access.principal, chatState.prefetch);
 
   // App mounts for each authenticated principal. Only its entry route can restore a chat.
   useLayoutEffect(() => {
@@ -337,6 +346,7 @@ export function App() {
   }
   async function mutate(method:string,params:Record<string,unknown>) {
     setError("");const result=await call(method,{account,...params},crypto.randomUUID());
+    if (search) setSearchRevision(value => value + 1);
     void catalogState.refresh();return result;
   }
   async function submitDialog(e:React.FormEvent) {
@@ -377,6 +387,25 @@ export function App() {
     } catch (reason) { setError((reason as Error).message); }
     finally { setPinPending(current => current.filter(id => id !== target.id)); }
   }
+  async function exportChat(target: ChatThread) {
+    if (download.current) return;
+    const controller = new AbortController();
+    download.current = controller;
+    setExporting(true);
+    setMenu(false);
+    setError("");
+    try { await downloadConversation(target.id, chatTitle(target), controller.signal); }
+    catch { if (!controller.signal.aborted) setError("전체 대화를 내려받지 못했습니다. 잠시 후 다시 시도해 주세요."); }
+    finally { download.current = null; setExporting(false); }
+  }
+  const renderChat = (chat: ChatThread) => <SidebarChat key={chat.id} chat={chat} selected={chat.id === threadId} pinnedTab={section === "pinned"}
+          readOnlyActions={!!assigned} busy={pinPending.includes(chat.id)} known={activity.writersKnown}
+          activity={chat.id === selected?.id ? openActivity : activity.threads?.[chat.id]}
+          onOpen={() => chat.id === selected?.id ? setSidebar(false) : choose(chat)}
+          onPin={() => void pin(chat)}
+          onArchive={() => { setSidebar(false); openDialog({ kind: "archive", chat }); }}
+          onCommand={command => { setSidebar(false); openDialog({ kind: "command", command, chat, account: chat.account || "default" }); }} />;
+  const matchedChats = matches?.threads.filter(row => !displayChats.some(title => title.id === row.id)) ?? [];
   if (access.status === "anonymous") return <Login passwordMode={access.password} message={access.message} />;
   if (!ready) return <main className="login">
     <p role={access.status === "unavailable" ? "alert" : "status"}>{access.message || "로그인 상태를 확인하고 있습니다…"}</p>
@@ -413,16 +442,9 @@ export function App() {
         </select>
         <button aria-label="프로젝트 추가" onClick={() => openDialog({kind:"project"})}>＋</button>
       </div>}
-      <div className="list-heading"><span>{section==="pinned"?"고정한 채팅":section==="archived"?"보관된 채팅":project?`${selectedProject?.name || "프로젝트"} 채팅`:"전체 채팅"}</span>{catalogState.loading&&<small>갱신 중</small>}</div>
-      <div className="chat-list" aria-label="채팅 목록" ref={chatList}>{displayChats.map(chat =>
-        <SidebarChat key={chat.id} chat={chat} selected={chat.id === threadId} pinnedTab={section === "pinned"}
-          readOnlyActions={!!assigned} busy={pinPending.includes(chat.id)} known={activity.writersKnown}
-          activity={chat.id === selected?.id ? openActivity : activity.threads?.[chat.id]}
-          onOpen={() => chat.id === selected?.id ? setSidebar(false) : choose(chat)}
-          onPin={() => void pin(chat)}
-          onArchive={() => { setSidebar(false); openDialog({ kind: "archive", chat }); }}
-          onCommand={command => { setSidebar(false); openDialog({ kind: "command", command, chat, account: chat.account || "default" }); }} />)}
-        {!displayChats.length&&catalog&&!catalogState.loading&&<p className="muted empty-list">표시할 채팅이 없습니다.</p>}
+      <div className="list-heading"><span>{search ? "제목 일치" : section==="pinned"?"고정한 채팅":section==="archived"?"보관된 채팅":project?`${selectedProject?.name || "프로젝트"} 채팅`:"전체 채팅"}</span>{catalogState.loading&&<small>갱신 중</small>}</div>
+      <div className="chat-list" aria-label="채팅 목록" ref={chatList}>{displayChats.map(renderChat)}
+        {!search&&!displayChats.length&&catalog&&!catalogState.loading&&<p className="muted empty-list">표시할 채팅이 없습니다.</p>}
         {catalogState.error&&<p role="alert" className="inline-error">{catalogState.error}</p>}
         {(catalog?.previousCursor || catalog?.nextCursor) && <nav className="catalog-pages" aria-label="채팅 목록 페이지">
           {catalog.previousCursor && <button className="load-more" disabled={!access.online || catalogState.loading}
@@ -430,6 +452,19 @@ export function App() {
           {catalog.nextCursor && <button className="load-more" disabled={!access.online || catalogState.loading}
             onClick={() => catalogState.go(catalog.nextCursor!)}>채팅 더 보기</button>}
         </nav>}
+        {search && <section className="recent-search" aria-label="최근 대화 검색 결과">
+          <div className="list-heading"><span>최근 대화 10건</span>
+            <small role="status">{!access.online ? "오프라인" : !matches?.done ? "본문 검색 중…" : matchedChats.length + "개 채팅"}</small>
+          </div>
+          {matchedChats.slice(0, matches?.visible ?? 50).map(renderChat)}
+          {matches && matchedChats.length > matches.visible &&
+            <button type="button" className="load-more" onClick={recent.more}>본문 검색 결과 더 보기</button>}
+          {matches?.failed || !!matches?.missed
+            ? <p className="muted empty-list">{matches.failed ? "최근 대화를 검색하지 못했습니다." : matches.missed + "개 채팅의 본문을 확인하지 못했습니다."}
+              <button type="button" onClick={() => setSearchRevision(value => value + 1)}>다시 검색</button></p>
+            : matches?.done && !matchedChats.length && !catalogState.loading &&
+              <p className="muted empty-list">{displayChats.length ? "추가 일치 항목이 없습니다." : "검색 결과가 없습니다."}</p>}
+        </section>}
       </div>
       <div className="sidebar-footer"><button onClick={() => { setSidebar(false); openDialog({ kind: "settings" }); }}>설정</button></div>
     </aside>
@@ -478,7 +513,17 @@ export function App() {
           disabled={!canOpenTerminal} onClick={toggleTerminal}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" aria-hidden="true">
             <rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 9 3 3-3 3m5 0h5"/>
           </svg></button>}
-        {chat&&<div className="chat-menu"><button aria-label="채팅 메뉴" aria-expanded={menu} onClick={()=>setMenu(!menu)}>···</button>{menu&&<div className="popover" role="menu"><button role="menuitem" onClick={()=>openDialog({kind:"files",chat})}>채팅 파일</button>{access.admin && <button role="menuitem" onClick={()=>openDialog({kind:"move",chat:{...chat}})}>프로젝트로 이동</button>}{!assigned && <button role="menuitem" className="danger" onClick={()=>openDialog({kind:"delete",chat:{...chat}})}>영구 삭제</button>}</div>}</div>}
+        {chat && <div className="chat-menu">
+          <button aria-label="채팅 메뉴" aria-expanded={menu} onClick={() => setMenu(!menu)}>···</button>
+          {menu && <div className="popover" role="menu">
+            <button role="menuitem" onClick={() => openDialog({ kind: "files", chat })}>채팅 파일</button>
+            <button role="menuitem" disabled={exporting || !access.online} onClick={() => void exportChat(chat)}>
+              {exporting ? "전체 대화 준비 중…" : "전체 대화 MD 다운로드"}
+            </button>
+            {access.admin && <button role="menuitem" onClick={() => openDialog({ kind:"move", chat:{...chat} })}>프로젝트로 이동</button>}
+            {!assigned && <button role="menuitem" className="danger" onClick={() => openDialog({ kind:"delete", chat:{...chat} })}>영구 삭제</button>}
+          </div>}
+        </div>}
       </header>
       {!access.online && <div className="banner connection-banner" role="status">
         {access.message || "서버 연결을 복구하는 중…"}
@@ -491,6 +536,7 @@ export function App() {
       {selected && history?.goal && <GoalIndicator key={"goal:" + selected.id} goal={history.goal}
         thread={selected.id} account={account} canControl={!!history.webOnly && !isArchived && settingsLoaded && !preferences.saving}
         online={access.online} switchAccount={switchAccount} onChanged={() => void chatState.refresh()} />}
+      {exporting && <div role="status" className="banner notice-banner">전체 대화 MD 준비 중…<button type="button" onClick={() => download.current?.abort()}>취소</button></div>}
       {!dialog&&error&&<div role="alert" className="banner error-banner">{error}</div>}{notice&&<div role="status" className="banner notice-banner">{notice}<button aria-label="알림 닫기" onClick={()=>setNotice("")}>×</button></div>}
       <div className="message-pane">
         {chatState.syncing && !preferences.readError && <span className="history-syncing" role="status" aria-label="최신 대화 확인 중" title="최신 대화 확인 중">

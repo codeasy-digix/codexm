@@ -615,3 +615,7 @@ button:hover { background: var(--hover); }
 .rich-message { display: flow-root; }
 .media-preview { display: inline-block; max-width: 100%; vertical-align: middle; }
 .chat-file-video .media-preview { width: min(560px, 100%); }
+
+.recent-search .list-heading { margin-top: 6px; padding: 12px 10px 8px; border-top: 1px solid var(--chat-row-line); }
+.recent-search .empty-list button { display: block; margin: 8px auto; font-size: 12px; }
+.chat-menu .popover { min-width: min(206px, 85vw); }

@@ -10,6 +10,9 @@ import { MeteorWebAccounts } from "./meteor-accounts";
 import { BridgeClient, type BridgeError } from "./bridge";
 import { ChatPush } from "./push";
 import { ChatHistoryCache } from "./history-cache";
+import { searchText } from "../imports/contracts/conversation";
+import { searchConversations, transcriptReader } from "./conversation";
+import { downloadMarkdown } from "./chat-markdown";
 import { CacheDatabase } from "./cache-database";
 import { ChatCatalogCache } from "./catalog-cache";
 import { deleteArtifacts, serveArtifact } from "./artifacts";
@@ -243,6 +246,25 @@ async function body(req: import("node:http").IncomingMessage, limit = 4096) {
             if (error instanceof LoginError) throw error;
             throw new LoginError("서버에서 알림 요청을 처리하지 못했습니다.", 503);
           }
+        }
+        else if (req.url === "/auth/chat-markdown") {
+          const { thread } = await body(req);
+          const permitted = () => canAccessThread(session, thread);
+          if (typeof thread !== "string" || !thread || chatIdFromPath("/chat/" + thread) !== thread ||
+            !await permitted()) throw new LoginError("내보낼 채팅을 찾을 수 없습니다.", 404);
+          const principal = auth.principal(session), browser = auth.notificationOwner(session);
+          const stopped = () => res.destroyed || auth.session(req.headers.cookie) !== session;
+          try {
+            const chat: ChatThread = await bridge.call("web.thread", { thread_id: thread, web_principal: principal }, browser);
+            if (chat?.id !== thread || stopped() || !await permitted()) throw new Error("unavailable");
+            const revision: string = await bridge.call("web.historyVersion", { thread_id: thread }, browser);
+            const read = transcriptReader(historyCache, bridge, state!, principal, browser, thread, revision, stopped, true);
+            await downloadMarkdown(res, chat, origin, read, readLegacyMemberAuthors(state!, thread), permitted);
+          } catch {
+            if (res.headersSent || res.destroyed) { res.destroy(); return; }
+            throw new LoginError("전체 대화를 가져오지 못했습니다. 잠시 후 다시 시도해 주세요.", 503);
+          }
+          return;
         }
         else if (req.url === "/auth/answer-pdf") {
           const data = await body(req, maxAnswerBytes * 2);
@@ -521,6 +543,65 @@ Meteor.methods({
     }
   },
 });
+// Publish matches only. One search per connection, with no subscription to
+// individual histories. An unsubscribe stops the walk after its current read.
+const activeSearches = new Map<string, () => void>();
+Meteor.publish("codexm.recentSearch", function (id: string, query: string, project: string, section: string) {
+  const connection = this.connection.id;
+  const { principal, browser } = identity(connection);
+  if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id) || typeof query !== "string" ||
+    !query.trim() || Buffer.byteLength(query) > 500 || typeof project !== "string" ||
+    Buffer.byteLength(project) > 256 || !["pinned", "chats", "archived"].includes(section) ||
+    auth.assignedThread(principal)) throw new Meteor.Error("invalid_input");
+  const needle = searchText(query.trim());
+  activeSearches.get(connection)?.();
+  let cancelled = false;
+  const stop = () => {
+    cancelled = true;
+    if (activeSearches.get(connection) === stop) activeSearches.delete(connection);
+  };
+  activeSearches.set(connection, stop);
+  this.onStop(stop);
+  const stopped = () => cancelled;
+  const authorized = () => {
+    const current = identity(connection);
+    if (current.principal !== principal || current.browser !== browser || auth.assignedThread(principal)) throw chatNotFound();
+  };
+  const scope = { id: principal, owns: (thread: string) => ownership.owns(principal, thread) };
+  async function* candidates() {
+    let cursor = "";
+    do {
+      if (stopped()) return;
+      authorized();
+      const page = await catalogCache.read({ section, project_id: project, cursor, limit: 100 }, scope);
+      for (const thread of page.threads) {
+        if (stopped()) return;
+        if (scope.owns(thread.id)) yield thread;
+      }
+      cursor = page.nextCursor ?? "";
+    } while (cursor);
+  }
+  this.added("codexm_recent_search", id, { batch: { threads: [], checked: 0, missed: 0, done: false } });
+  this.ready();
+  const run = async () => {
+    await ownership.ready();
+    if (stopped()) return;
+    authorized();
+    const sources: { thread: string; revision: string }[] = await bridge.call("web.historySources");
+    const revisions = new Map(sources.map(row => [row.thread, row.revision]));
+    await searchConversations(candidates(), needle, thread =>
+      transcriptReader(historyCache, bridge, state!, principal, browser, thread, revisions.get(thread) ?? "", stopped),
+    stopped, batch => {
+      authorized();
+      batch.threads = batch.threads.filter(chat => scope.owns(chat.id));
+      this.changed("codexm_recent_search", id, { batch });
+    });
+  };
+  void run().catch(() => {
+    if (!stopped()) this.error(new Meteor.Error("search_failed", "최근 대화를 검색하지 못했습니다."));
+  }).finally(stop);
+});
+
 // A small invalidation and appearance patch keep the existing history cursor.
 Meteor.publish("codexm.chatChanges", async function (thread: string) {
   const connection = this.connection.id;

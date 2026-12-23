@@ -113,6 +113,13 @@ export class ChatHistoryCache {
     return pageDelta(saved.page, saved.revision, { turns: [] });
   }
 
+  // A search or download checks one native revision for many cached pages.
+  async snapshot(thread: string, revision: string, cursor: string) {
+    if (!revisionPattern.test(revision)) return;
+    const saved = await this.load(pageKey({ thread_id: thread, cursor }));
+    return saved?.thread === thread && saved.revision === revision ? saved.page : undefined;
+  }
+
   async peek(params: Record<string, unknown>, nativeVersion: (thread: string) => Promise<string>) {
     const key = pageKey(params);
     const saved = await this.load(key);

@@ -1,5 +1,17 @@
 import React, { useEffect, useState } from "react";
 
+export async function downloadConversation(thread: string, title: string, signal: AbortSignal) {
+  const response = await fetch("/auth/chat-markdown", {
+    method: "POST", credentials: "same-origin", signal,
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thread }),
+  });
+  if (!response.ok || !response.headers.get("content-type")?.startsWith("text/markdown"))
+    throw new Error("전체 대화를 내려받지 못했습니다.");
+  const blob = await response.blob();
+  const name = title.replace(/[\\/:*?"<>|\p{Cc}]/gu, " ").slice(0, 80).trim().replace(/\.+$/, "");
+  if (!signal.aborted) saveFile(blob, (name || "CodexM") + "-전체대화.md");
+}
+
 function saveFile(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

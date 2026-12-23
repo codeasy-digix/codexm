@@ -3,8 +3,9 @@ import Markdown, { defaultUrlTransform, type Components } from "react-markdown";
 import type { Link, Parent, Root, RootContent, Text } from "mdast";
 import remarkGfm from "remark-gfm";
 import { call, connectionAvailable, method } from "../../client/data";
-import { artifactURL, attributedTurnItems, defaultMemberColor, orderTurnItems, type ChatArtifact,
+import { artifactURL, attributedTurnItems, defaultMemberColor, type ChatArtifact,
   type ChatItem, type ChatTurn, type MemberAppearance, type MemberAuthor, type RelayedInput } from "../contracts/web";
+import { conversationItems, displayNativeInput, inputText, placeRelayedInputs } from "../contracts/conversation";
 import { FileLink, MediaPreview } from "./ChatFiles";
 import { ChatWorkItem, type WorkItemEntry } from "./ChatWorkItem";
 import { MessageExports } from "./MessageExports";
@@ -20,25 +21,7 @@ const markdownComponents: Components = {
   },
 };
 
-export function inputText(content?: Array<{type: string; text?: string}>) {
-  return (content || []).map(part => part.text || (part.type === "image" || part.type === "localImage" ? "[이미지 첨부]" :
-    ["audio", "localAudio", "file", "localFile", "video", "localVideo"].includes(part.type) ? "[파일 첨부]" : "")).filter(Boolean).join("\n");
-}
-
-function displayNativeInput(text: string) {
-  if (!/&#(?:x20|32);/i.test(text)) return text;
-  let fence = "";
-  return text.replace(/^[^\r\n]+/gm, line => {
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (marker && (!fence || marker[1].startsWith(fence) && !marker[2].trim())) {
-      fence = fence ? "" : marker[1];
-      return line;
-    }
-    if (fence || /^(?: {4}|\t)/.test(line)) return line;
-    // The desktop editor can store trailing spaces as numeric entities.
-    return line.replace(/(?<!\\)(?:&#(?:x20|32);)+(?=[ \t]*$)/i, spaces => spaces.replace(/&#(?:x20|32);/gi, " "));
-  });
-}
+export { inputText } from "../contracts/conversation";
 
 type WorkPage = { data: WorkItemEntry[]; nextCursor?: string | null; cursor?: string };
 
@@ -356,29 +339,7 @@ export function ChatMessages({thread,title,turns,account,external,liveTurnId,rel
   appearance: MemberAppearance; admin: boolean;
 }) {
   const media = useMemo(() => messageFiles(thread, cwd, files, refs), [thread, cwd, files, refs]);
-  const relayedByTurn = new Map<string, RelayedInput[]>();
-  const after: RelayedInput[] = [];
-  const newestFirst = [...turns].reverse();
-  for (const input of relayedInputs ?? []) {
-    const sent = Math.floor(input.sentAt / 1000);
-    const accepted = Math.floor(input.acceptedAt / 1000);
-    const observed = turns.find(turn => turn.id === input.observedTurnId);
-    if (!observed && pastPage && turns.at(-1)?.completedAt != null && sent > turns.at(-1)!.completedAt!) continue;
-    if (!observed && hasOlder && turns[0]?.startedAt != null && sent < turns[0].startedAt) continue;
-    // The GUI acknowledgement identifies the chat. If the turn changed
-    // during delivery, use its native time range to place the message.
-    const turn = observed && (input.afterItemId || observed.completedAt == null || observed.completedAt >= accepted) ? observed :
-      newestFirst.find(turn => turn.startedAt != null && turn.startedAt <= accepted &&
-        (turn.completedAt == null || turn.completedAt >= sent)) ?? observed ??
-        turns.find(turn => turn.startedAt != null && turn.startedAt > accepted);
-    if (turn) {
-      const messages = relayedByTurn.get(turn.id) ?? [];
-      messages.push(input);
-      relayedByTurn.set(turn.id, messages);
-    } else if (!pastPage) {
-      after.push(input);
-    }
-  }
+  const { relayedByTurn, after } = placeRelayedInputs(turns, relayedInputs, hasOlder, pastPage);
   return <div className="turns">{turns.map(turn => <MessageTurn key={turn.id} turn={turn} thread={thread} title={title}
     account={account} external={external} current={turn.id === liveTurnId} media={media} inputs={relayedByTurn.get(turn.id)}
     appearance={appearance} admin={admin} />)}
@@ -392,18 +353,7 @@ const MessageTurn = memo(function MessageTurn({ turn, thread, title, account, ex
   appearance: MemberAppearance; admin: boolean;
 }) {
     const [firstItem, setFirstItem] = useState<string>();
-    const native = turn.items.filter(item => item.type === "userMessage" || item.type === "fileOutput" || item.type === "contextCompaction" ||
-      item.type === "exitedReviewMode" || (item.type === "agentMessage" || item.type === "plan") && item.text);
-    const inputAfter = { ...turn.inputAfter };
-    const extra = inputs.map((input): ChatItem => {
-      if (input.afterItemId && input.observedTurnId === turn.id) {
-        inputAfter[input.id] = { itemId: input.afterItemId, at: input.acceptedAt };
-      }
-      return { id: input.id, type: "userMessage", startedAtMs: input.sentAt, content: [{ type: "text", text: input.text }] };
-    });
-    const firstReply = native.findIndex(item => item.type !== "userMessage");
-    const insertInputs = firstReply < 0 ? native.length : firstReply;
-    const messages = orderTurnItems(extra.length ? [...native.slice(0, insertInputs), ...extra, ...native.slice(insertInputs)] : native, inputAfter);
+    const { native, messages, inputAfter } = conversationItems(turn, inputs);
     const firstResult = messages.findIndex(item => item.type !== "userMessage" && item.phase !== "commentary");
     const detailsAt = firstResult < 0 ? messages.length : firstResult;
     const linked = new Set(Object.values(turn.fileRefs ?? {}));

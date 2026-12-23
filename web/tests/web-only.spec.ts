@@ -1816,3 +1816,44 @@ test("sending while reading keeps the visible message until the reader jumps to 
   await expect.poll(() => transcript.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(3);
   await expect(jump).toHaveCount(0);
 });
+
+test("sidebar searches titles before ten recent exchanges and downloads the entire conversation", async ({ page }) => {
+  const data = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  await openFixture(page, url! + "/chat/" + data.thread);
+  const search = page.getByLabel("채팅 검색", { exact: true });
+  const sidebar = page.getByLabel("채팅 목록", { exact: true });
+  const recent = sidebar.locator(".recent-search");
+  const row = '[data-chat-thread="' + data.thread + '"]';
+  await expect(page.locator("#chat-transcript article.turn").first()).toBeVisible();
+  await search.fill("이력");
+  await expect(sidebar.locator(":scope > " + row)).toBeVisible();
+  await expect(recent.locator('[data-chat-thread="' + data.catchup + '"]')).toBeVisible();
+  await expect(sidebar.locator(row)).toHaveCount(1);
+  await search.fill("페이지 이력 17");
+  await expect(recent.locator(row)).toBeVisible();
+  await search.fill("페이지 이력 16");
+  await expect(recent.getByRole("status")).toHaveText("0개 채팅");
+  await expect(sidebar.locator(row)).toHaveCount(0);
+  await search.fill("페이지 이력 18");
+  await search.fill("구조화된 응답");
+  await expect(recent.locator(row)).toBeVisible();
+  await page.getByRole("button", { name: "검색어 지우기" }).click();
+  await expect(search).toHaveValue("");
+  await expect(recent).toHaveCount(0);
+  await search.fill("페이지 이력");
+  await page.reload();
+  await expect(search).toHaveValue("");
+  await expect(recent).toHaveCount(0);
+
+  await page.getByRole("button", { name: "채팅 메뉴", exact: true }).click();
+  const download = page.waitForEvent("download");
+  await page.getByRole("menuitem", { name: "전체 대화 MD 다운로드" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toContain("긴 이력 페이지 테스트");
+  const source = readFileSync(await file.path(), "utf8");
+  expect(source.match(/페이지 이력 \d{2}/g)).toEqual(Array.from({ length: 26 }, (_, i) => "페이지 이력 " + String(i + 1).padStart(2, "0")));
+  expect(source.match(/구조화된 응답/g)).toHaveLength(26);
+  expect(source).toContain("**구조화된 응답**");
+  expect(source).toContain("첨부 파일");
+  expect(source).not.toContain("commandExecution");
+});

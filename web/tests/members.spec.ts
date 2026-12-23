@@ -353,3 +353,27 @@ test("an assigned login opens one existing native chat and can work only there",
     await expect(admin.locator(".user-message").getByText("MUST_NOT_STEER_ADMIN")).toHaveCount(0);
   } finally { await Promise.all([page.close(), admin.close()]); }
 });
+
+test("assigned conversation export and search enforce the authenticated scope", async ({ page }) => {
+  const data = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const { assigned } = JSON.parse(readFileSync(credentials!, "utf8"));
+  test.skip(!assigned);
+  const markdown = (thread: string) => page.request.post(url + "/auth/chat-markdown", {
+    headers: { Origin: url! }, data: { thread, web_principal: "admin" },
+  });
+  expect((await markdown(data.catchup)).status()).toBe(401);
+  expect((await page.request.post(url + "/auth/login", { headers: { Origin: url! }, data: assigned })).status()).toBe(200);
+  await page.goto(url!);
+  await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", data.catchup);
+  const own = await markdown(data.catchup);
+  expect(own.status()).toBe(200);
+  expect(await own.text()).toContain("브라우저가 열리기 전 이력");
+  expect((await markdown(data.thread)).status()).toBe(404);
+  const search = await page.evaluate(() => new Promise(resolve => {
+    const sub = (window as any).Meteor.subscribe("codexm.recentSearch", crypto.randomUUID(), "질문", "", "chats", {
+      onReady() { sub.stop(); resolve("ready"); },
+      onStop(error: any) { resolve(error?.error); },
+    });
+  }));
+  expect(search).toBe("invalid_input");
+});

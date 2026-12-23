@@ -106,7 +106,7 @@ export function useCatalog(ready: boolean, search: string, project: string, sect
     busy.current = true;
     setLoading(true);
     try {
-      const page = await call<Catalog>("web.catalog", { search, project_id: project, section, cursor });
+      const page = await call<Catalog>("web.catalog", { search, title_only: true, project_id: project, section, cursor });
       if (epoch !== generation.current) return;
       if (cursor && !page.threads.length) setPosition({ query, cursor: "" });
       else setCatalog(page);
