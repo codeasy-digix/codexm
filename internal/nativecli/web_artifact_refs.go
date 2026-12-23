@@ -557,6 +557,7 @@ func (b *webArtifactBatch) projectTurn(ctx context.Context, turn *WebTurn) {
 }
 
 func (w *WebChat) projectWebArtifacts(ctx context.Context, thread, cwd string, turns []WebTurn) {
+	cwd = assignedProject(ctx).workspaceForThread(thread, cwd)
 	batch := webArtifactBatch{
 		dir: filepath.Join(w.c.StateDir(), "web", "artifacts-v1", thread), home: config.Expand(w.c.Runtime.SharedCodexHome),
 		accounts: config.Expand(w.c.Runtime.AccountsDir), uploads: webUploadDirectory(w.c, thread), thread: thread, cwd: cwd,

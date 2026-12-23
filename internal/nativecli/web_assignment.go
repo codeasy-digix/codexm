@@ -111,6 +111,23 @@ func (g *webAssignment) filesystem(uploads string) map[string]string {
 	return fs
 }
 
+// Native threads can retain the old path after a project moves. Only resolve
+// the thread's path, never the operator's grant. Pin subsequent reads to the
+// approved directory so a redirect of the old link cannot change their root.
+func (g *webAssignment) workspaceForThread(thread, cwd string) string {
+	if g == nil {
+		return cwd
+	}
+	if thread != g.Thread || !filepath.IsAbs(cwd) {
+		return ""
+	}
+	root, err := filepath.EvalSymlinks(cwd)
+	if err != nil || root != g.Workspace {
+		return ""
+	}
+	return g.Workspace
+}
+
 func (g *webAssignment) permitsArtifact(f storedArtifact, cwd string) bool {
 	if g == nil {
 		return true
