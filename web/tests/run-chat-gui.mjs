@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { MongoClient } from "mongodb";
+import { fixtureEnvironment } from "./browser-environment.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const source = dirname(root);
@@ -18,12 +19,11 @@ const args = process.argv.slice(2);
 const options = {};
 for (let i = 0; i < args.length; i += 2) {
   if (!["--binary", "--runtime", "--bundle", "--output", "--mongod"].includes(args[i]) || !args[i + 1])
-    throw new Error("usage: node tests/run-chat-gui.mjs --binary ABS --runtime ABS --bundle ABS [--output ABS] [--mongod ABS]");
+    throw new Error("usage: node tests/run-chat-gui.mjs --binary ABS --runtime ABS --bundle ABS --mongod ABS [--output ABS]");
   options[args[i].slice(2)] = args[i + 1];
 }
-for (const key of ["binary", "runtime", "bundle"])
+for (const key of ["binary", "runtime", "bundle", "mongod"])
   if (!isAbsolute(options[key] || "")) throw new Error(`${key} must be an absolute path`);
-if (options.mongod && !isAbsolute(options.mongod)) throw new Error("mongod must be an absolute path");
 if (!process.version.startsWith("v24.")) throw new Error("use the web's Node 24 runtime");
 const output = options.output || await mkdtemp(join(tmpdir(), "codexm-web-check-"));
 if (!isAbsolute(output) || !relative(source, output).startsWith(".."))
@@ -36,7 +36,7 @@ let mongo, mongoDirectory;
 let foreground;
 const children = new Set();
 function run(program, argv, env = process.env, cwd = source, input) {
-  const child = spawn(program, argv, { env, cwd, stdio: [input === undefined ? "ignore" : "pipe", log.fd, log.fd] });
+  const child = spawn(program, argv, { env: fixtureEnvironment(env), cwd, stdio: [input === undefined ? "ignore" : "pipe", log.fd, log.fd] });
   children.add(child);
   const done = new Promise((ok, fail) => {
     child.once("error", fail);
@@ -83,7 +83,7 @@ try {
   fixture = started.child; fixtureExit = started.done;
   manifest = await waitFile(join(fixtureDir, "fixture.json"));
   const env = { ...process.env, HOME: manifest.home, PATH: `${dirname(process.execPath)}:${process.env.PATH}` };
-  if (options.mongod) {
+  {
     // Short private socket path also works when the Go fixture uses a long temp directory.
     mongoDirectory = await realpath(await mkdtemp("/tmp/codexm-mongo-"));
     const database = join(mongoDirectory, "db"), socket = join(mongoDirectory, "mongodb.sock");
@@ -156,8 +156,17 @@ try {
     webOnly ? "tests/web-only.spec.ts" : "tests/chat-gui.spec.ts";
   await run(process.execPath, [join(root, "node_modules/@playwright/test/cli.js"), "test", suite, "--output", join(output, "test-results")], {
     ...process.env, CODEXM_CHAT_GUI_FIXTURE: fixtureDir, CODEXM_CHAT_GUI_BINARY: options.binary,
-    CODEXM_WEB_TEST_URL: url, CODEXM_WEB_TEST_MONGO: options.mongod ? "1" : "",
+    CODEXM_WEB_TEST_URL: url, CODEXM_WEB_TEST_MONGO: "1",
   }, root).done;
+  // Verify Meteor Accounts used the fixture socket as well as the history cache.
+  const accountDB = new MongoClient("mongodb://" + encodeURIComponent(join(mongoDirectory, "mongodb.sock")) +
+    "/codexm_web_accounts", { directConnection: true });
+  try {
+    if (!await accountDB.db().collection("users").findOne({ codexmManaged: true }, { projection: { _id: 1 } }))
+      throw new Error("No test login in the isolated Meteor Accounts database");
+  } finally {
+    await accountDB.close();
+  }
   console.log(`Chat web checks passed. Private artifacts: ${fixtureDir}`);
 } finally {
   try {
