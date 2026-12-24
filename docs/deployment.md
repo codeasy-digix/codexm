@@ -103,13 +103,13 @@ relay 통합·`.home` pin/build 설명은 현재 정책이 아니다. 제거한 
 현재 로컬에서만 해제하고, 공식 Codex와 GUI는 재시작하지 않는다.
 
 선택적인 외부 웹 접속은 제품의 [HTTPS 설치 안내](public-web.md)와
-[로컬 적용 검증](public-web-validation-20261101.md)을 따른다. Caddy의 실제 설정과
+[로컬 적용 검증](archive/reviews/public-web-validation-20261101.md)을 따른다. Caddy의 실제 설정과
 인증 데이터는 로컬 config/state에 두고, 소스의 `deploy/Caddyfile.example`만 Git에서
 관리한다. `.home`에 웹 빌드·설치 책임을 추가하지 않는다.
 
 2026-11-02 로컬 TUI 적용에서는 웹 번들을 제외하고 codexm 웹/전용 HTTPS tmux를
 중지했다. 기존 네이티브 CLI와 인증/인증서 설정은 보존했다.
-[적용 검증 기록](terminal-validation-20261102.md)을 따른다.
+[적용 검증 기록](archive/reviews/terminal-validation-20261102.md)을 따른다.
 
 ## 검증한 동일 플랫폼 빌드를 다른 장비에 적용
 

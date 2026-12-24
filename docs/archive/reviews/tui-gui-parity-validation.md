@@ -1,7 +1,7 @@
 # TUI 관리 UX 검증
 
 2026-10-22, 현재 Mac의 최신 제품 소스 `4edf56a`에서 별도 worktree로 작업했다.
-기준과 범위는 [구현 계획](tui-gui-parity-plan.md), 사용법은 [README](../README.md#화면과-명령)다.
+기준과 범위는 [구현 계획](tui-gui-parity-plan.md), 사용법은 [README](../../../README.md#화면과-명령)다.
 
 ## 완료 항목과 증거
 

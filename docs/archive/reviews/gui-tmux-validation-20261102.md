@@ -1,7 +1,7 @@
 # 실행별 GUI 확인과 전용 tmux 적용 검증
 
 2026-11-02. 사용자가 승인한 대상은 local M3 Air, `ssh mac-secondary`, `ssh mac-mobile`다.
-현재 동작/명령은 [GUI 인계와 tmux 운영](gui-handoff.md)에 정리했다.
+현재 동작/명령은 [GUI 인계와 tmux 운영](../../gui-handoff.md)에 정리했다.
 Homebrew·release/tag 공개 배포와 history-sync 재도입은 하지 않았다.
 
 ## 구현과 검증의 구분

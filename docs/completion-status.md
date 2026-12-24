@@ -5,7 +5,7 @@
 로컬 실행 파일·공식 플러그인 캐시는 0.5.5이며 명령 훅은 활성·신뢰 상태다. 전체 스킬
 이름을 놓치는 파서 문제를 수정하고 단독 `@codexm` 직접 등록을 추가했다. 관리 서비스
 기능 변경은 없어 기존 supervisor/watchdog 0.5.2를 유지한다. 작업 9개와 worker 3개,
-설정·목표·예산·인증 보존을 확인했다. 로컬 설치 결과는 [검증 기록](native-gui-validation.md)을
+설정·목표·예산·인증 보존을 확인했다. 로컬 설치 결과는 [검증 기록](archive/reviews/native-gui-validation.md)을
 따른다. 0.5.4의 공식 Codex 기본 로그인 명령 복구도 포함한다.
 
 | 요구 | 구현과 확인 | 남은 범위 |
@@ -30,6 +30,6 @@
 이 둘을 동일한 완료 상태로 표시하지 않는다. 공개 API의 제한을 잠금 삭제·전역 로그인
 교체·GUI 강제 종료·앱 패치·새 대화 fork로 우회하지 않는다.
 
-실행한 검증은 [GUI·명령 기록](native-gui-validation.md), 인계 제한은
+실행한 검증은 [GUI·명령 기록](archive/reviews/native-gui-validation.md), 인계 제한은
 [공식 API 경계](gui-handoff-boundary.md), 사용법은 [플러그인 안내](local-plugin.md)를 따른다.
 전체 목표는 원래 GUI 대화의 투명한 계정 교체까지 요구하므로 이 표만으로 완료 처리하지 않는다.

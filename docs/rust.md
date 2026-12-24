@@ -65,6 +65,6 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 CI에는 macOS/Linux의 Rust 검사도 포함한다. 다른 실제 장비의 codexm 설치/업데이트와
 Homebrew·릴리스·레지스트리 배포는 별도 승인 전까지 진행하지 않는다.
 
-실제 수행한 범위와 성능 측정은 [로컬 검증 기록](accounts-rust-validation-20261101.md)에
+실제 수행한 범위와 성능 측정은 [로컬 검증 기록](archive/reviews/accounts-rust-validation-20261101.md)에
 남긴다. 구조는 [Cargo workspace 문서](https://doc.rust-lang.org/cargo/reference/workspaces.html)와
 [Unix 파일 메타데이터 API](https://doc.rust-lang.org/std/os/unix/fs/trait.MetadataExt.html)를 따른다.

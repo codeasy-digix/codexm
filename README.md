@@ -1,5 +1,7 @@
 # CodexM
 
+[작업별 코드와 검사](AGENTS.md) · [공식 CLI와의 역할 구분](docs/native-cli-core.md) · [계정 인계](docs/account-handoff.md) · [로컬 웹](docs/local-web.md) · [배포](docs/deployment.md) · [이전 계획과 검증](docs/archive/reviews/README.md)
+
 로컬 Codex 채팅을 찾아 계정을 고르고 **공식 Codex CLI로 이어가는** 작은 도구입니다.
 채팅 실행·모델 호출·권한 승인·목표 진행은 공식 CLI가 담당합니다. codexm은 별도
 작업 관리자나 자동 계정 교체 서비스를 시작하지 않습니다. 공식 `codex` 명령과 업데이트는

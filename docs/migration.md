@@ -37,7 +37,7 @@ account/login conflict·cancel/default 보존, native shell 회귀 검사.
 열기 시간에 대한 보장은 아니다. 다른 세 플랫폼은 cross compile이며 실장비 실행은 하지 않았다.
 
 원본 detailed design은 `docs/manager.md`, 이전 0.1.x 검증·인계·TUI 기록은
-`docs/codexm-*-validation.md`에 남겼다. 기존 root 설정·인증·대화·실행 중인 작업과
+`docs/archive/reviews/codexm-*-validation.md`에 남겼다. 기존 root 설정·인증·대화·실행 중인 작업과
 설치된 0.1.2는 보존했다. 검증은 별도 설정·작업·tmux에서 수행하고 모두 정리했다.
 
 이번 작업은 소스 통합과 배포 준비이다. Release/tag/npm/tap 게시, 기존 공개 artifact

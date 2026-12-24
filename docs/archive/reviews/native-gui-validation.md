@@ -85,7 +85,7 @@ codexm 명령 훅을 검토·신뢰해야 한다. 새 명령 입력으로 실제
 
 private 실행 로그: `~/.local/state/codexm/validation/prompt-command-20261013/`.
 계획은 [모델 없는 명령 계획](model-free-entrypoints-plan.md), 사용법은
-[플러그인 안내](local-plugin.md#명령으로-화면-열기)를 따른다.
+[플러그인 안내](../../local-plugin.md#명령으로-화면-열기)를 따른다.
 
 ### 로컬 설치 결과
 
@@ -227,7 +227,7 @@ private rollout 설정 변경은 하지 않았다. 인라인 카드에는 별도
 PyYAML을 설치해 재실행한 최종 결과는 valid였다. 시스템 Python은 변경하지 않았다.
 
 writer API 조사와 코드 검토는 읽기 전용 하위 에이전트가 병렬 수행했다. 현재 공개 API의
-GUI 인계 부재는 [별도 경계 기록](gui-handoff-boundary.md)에 남긴다. 실제 설정 버튼 노출·
+GUI 인계 부재는 [별도 경계 기록](../../gui-handoff-boundary.md)에 남긴다. 실제 설정 버튼 노출·
 관리 화면 표시와 투명한 GUI 계정 인계는 아직 완료 검증을 통과하지 않았다.
 
 ## 0.5.0 계정 버튼·로그인·높이 수정 검증
@@ -333,7 +333,7 @@ viewport 높이 되먹임이다. 기존 모의 host는 size-changed 알림을 �
 private 증거는 `validation/gui-20261013/{native-ui-v051,native-app-ui-v051}.{log,exit}`다.
 실제 GUI의 새 명령 호출 동작은 아직 직접 조작하지 못했다. 공식 엔진에서 스킬을 발견한
 검증을 실제 GUI 호출 성공으로 표시하지 않는다. 기존 GUI writer 인계 감사 결과는
-[현재 지원 경계](gui-handoff-boundary.md)에 기록한다.
+[현재 지원 경계](../../gui-handoff-boundary.md)에 기록한다.
 
 ### 0.5.1 로컬 설치·보존 확인
 

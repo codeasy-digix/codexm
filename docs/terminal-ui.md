@@ -112,5 +112,5 @@ CODEXM_TUI_TEST_BINARY="$binary" go test ./internal/cli -run '^TestNativeTUIThro
 전체적으로 빠르다는 성능 주장은 하지 않는다. GC 없는 TUI와 웹 서버 제거를 우선하고,
 나머지 Go 모듈은 동작 계약과 성능 근거를 확보한 단위부터 전환한다.
 
-실제 완료한 검증과 로컬 설치 결과는 [2026-11-02 검증 기록](terminal-validation-20261102.md)에 남긴다.
-기존 CLI 재연결과 닫힌 PTY 처리는 [후속 수정 검증](reconnect-validation-20261102.md)을 따른다.
+실제 완료한 검증과 로컬 설치 결과는 [2026-11-02 검증 기록](archive/reviews/terminal-validation-20261102.md)에 남긴다.
+기존 CLI 재연결과 닫힌 PTY 처리는 [후속 수정 검증](archive/reviews/reconnect-validation-20261102.md)을 따른다.
