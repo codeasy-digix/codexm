@@ -1,7 +1,7 @@
 # codexm 0.1.1 로컬 인계와 작업로그 검증
 
 > 과거 검증 기록입니다. 아래 `.home/tools/codexm` 경로는 퇴역했습니다.
-> 현재 설치는 제품 저장소의 [설치 관리](deployment.md)를 따릅니다.
+> 현재 설치는 제품 저장소의 [설치 관리](../../deployment.md)를 따릅니다.
 
 2026-10-10, 현재 Mac의 macOS ARM64, 공식 Codex CLI 0.162.1에서 확인했다.
 다른 장비에 codexm을 적용하지 않았다. 기존 작업에서 인계된 목표와 권한은 유지했다.
@@ -16,10 +16,10 @@ writer lock을 소유했는지 검사한 뒤 터미널에 `/exit`와 Enter를 �
 
 | Thread | 인계 후 관리 | 계정 선택 | 인계 시 작업 상태 |
 | --- | --- | --- | --- |
-| `00000000-6ef7-77e5-97fc-94aca5fb1871` | 동일 목표 재개 | account-work | usageLimited 목표, 진행 중 요청은 종료 시 interrupted |
-| `00000000-a1f5-75d3-9158-4d5475ecb75f` | 완료 상태 보관 | account-secondary | complete 목표, 마지막 요청 완료 |
-| `00000000-21c8-7a97-9c1c-0a0457c255a5` | 일반 채팅 보관 | account-work | 마지막 요청 완료, 추가 입력 대기 |
-| `00000000-ccd4-79ff-9604-9d2a34be5165` | 일반 채팅 보관 | account-work | 마지막 요청 완료, 추가 입력 대기 |
+| `익명 세션 1` | 동일 목표 재개 | account-work | usageLimited 목표, 진행 중 요청은 종료 시 interrupted |
+| `익명 세션 2` | 완료 상태 보관 | account-secondary | complete 목표, 마지막 요청 완료 |
+| `익명 세션 3` | 일반 채팅 보관 | account-work | 마지막 요청 완료, 추가 입력 대기 |
+| `익명 세션 4` | 일반 채팅 보관 | account-work | 마지막 요청 완료, 추가 입력 대기 |
 
 첫 목표를 `resume-job`으로 재개한 뒤 동일 Thread와 목표가 active로 바뀌고
 새 턴이 running인 것을 확인했다. 재개 당시 목표의 1,475,909 사용 토큰과

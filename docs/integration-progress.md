@@ -19,7 +19,7 @@ and the menu app on macOS. The macOS app is ad-hoc signed locally; a notarized
 Cask remains future work requiring Developer ID signing. Python is not a runtime
 dependency. Web remains optional compatibility, separate from the default product.
 
-See [release validation](release-validation-0.7.0.md),
+See [release validation](archive/reviews/release-validation-0.7.0.md),
 [distribution](distribution.md) and [desktop design](desktop-integration.md).
 Private migration capsules, original Git backups, raw audit reports, credentials
 and local test evidence remain outside this repository. `.home` owns no product

@@ -42,12 +42,12 @@ CODEX_HOME 경로의 Unix socket 길이 제한도 피한다.
 
 ## 사용자가 지정한 실제 대화
 
-`00000000-d582-7301-9a5a-6293e75e2562`, 앱 표시 제목
+`익명 세션 8`, 앱 표시 제목
 「한글 2014 VP 이미지 표시 문제 조사」를 확인했다. GUI app-server가 writer를
 가지고 있었지만 마지막 turn은 완료 상태였다. 사용자가 이 대화의 중단·인계를 승인했다.
 
 앱 안의 공식 `set_thread_archived` 도구로 이 ID를 보관한 뒤 공식 CLI로 복원했다.
-같은 ID, `/Users/ChangeMe/ReaProjects/2014vp-os` 경로, 보관 해제 상태가 유지됐다.
+같은 ID, `~/ReaProjects/2014vp-os` 경로, 보관 해제 상태가 유지됐다.
 설치된 codexm으로 이전 등록 계정 `account-backup`을 선택하여 실제 공식 CLI의 이력과
 입력 대기 화면을 확인했다. 작업 지시는 보내지 않았으며, 확인용 CLI는 Ctrl-D로
 종료하고 확인용 tmux 세션도 제거했다. 모든 과거 turn의 UI 표시를 전수 검사한 것은 아니다.
@@ -111,5 +111,5 @@ GUI 전체 재시작을 제품의 fallback으로 사용할지는 다른 GUI 작�
 ### 후속 사용자 결정과 적용
 
 위 검증 이후 사용자는 GUI 전체 재시작을 **매 실행마다 확인**하는 방식으로 선택했다.
-현재 구현·지원 범위는 [GUI 인계](gui-handoff.md), local/mac-secondary/mac-mobile 적용과
+현재 구현·지원 범위는 [GUI 인계](../../gui-handoff.md), local/mac-secondary/mac-mobile 적용과
 실행한 검사/미검증 범위는 [후속 검증 기록](gui-tmux-validation-20261102.md)을 따른다.

@@ -56,7 +56,7 @@ resume은 실행하지 않는다. unarchive 단계가 실패하면 채팅이 보
 `starcraft1`의 2026-11-02 오류는 이미 실행된 codexm CLI에 새 CLI가 archive를
 시도한 경우였다. 새 foreground 경로는 같은 터미널에 다시 연결한다. 이는 GUI에
 보관 요청을 보내는 기능은 아니다. 이후 추가된 확인 후 GUI 재시작과는 별도 경로다.
-[수정 검증](reconnect-validation-20261102.md)을 참고한다.
+[수정 검증](archive/reviews/reconnect-validation-20261102.md)을 참고한다.
 
 codexm의 보관/복원 절차끼리는 별도 로컬 잠금으로 직렬화한다. 이 잠금은 codexm의
 state 아래에만 두며 공식 writer lock과 무관하다. 브라우저 mutation에는 작업 ID를

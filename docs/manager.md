@@ -14,7 +14,7 @@
 계정 사용량을 조회하는 동작은 모델을 호출하지 않는다.
 
 `codexm 0.2.0` 소스는 독립 `codeasy-digix/codexm` 저장소에서 관리한다. 0.1.x 검증 기록은 이전 구현의 기록이다. 현재 독립 소스 빌드와 로컬 배포 준비만 제공한다. 실제 검사와 확인 범위는
-[검증 기록](codexm-validation.md)에 보관한다.
+[검증 기록](archive/reviews/codexm-validation.md)에 보관한다.
 
 ```sh
 codexm                 # 처음에는 관리자 계정 선택, 이후에는 작업 목록
@@ -184,8 +184,8 @@ TUI의 `/logs`는 선택한 작업, `/logs all` 또는 목록의 `l`은 전체 �
 실행 구간과 표본은 로컬 `state.sqlite`에 저장하고, 종료·재시작 뒤에도 시작 시각을 유지한다.
 supervisor가 종료된 뒤의 `codexm logs`는 저장된 DB를 읽으며 감시 서비스를 시작하지 않는다.
 한도 조회 간격은 로컬 설정의 `[logging] usage_sample_seconds = 60`으로 조절한다.
-실제 인계와 화면 검증은 [0.1.1 로컬 인계 검증](codexm-handoff-validation.md)에 기록했다.
-명령 목록·입력 기본 포커스·사용량 요약 검증은 [0.1.2 TUI 검증](codexm-tui-validation.md)에 있다.
+실제 인계와 화면 검증은 [0.1.1 로컬 인계 검증](archive/reviews/codexm-handoff-validation.md)에 기록했다.
+명령 목록·입력 기본 포커스·사용량 요약 검증은 [0.1.2 TUI 검증](archive/reviews/codexm-tui-validation.md)에 있다.
 
 `codexm usage`도 전체 사용량을 요약해서 출력하며 원본 데이터가 필요할 때만
 `codexm usage --json`을 사용한다. TUI 상태·사용량 화면에는 목표 본문, 대화 내용,

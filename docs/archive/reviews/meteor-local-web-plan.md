@@ -1,14 +1,14 @@
-> 이 문서는 이전 관리형 codexm의 기록입니다. 현재 공개 실행 경로는 채팅 목록·계정·공식 CLI 인계로 축약했습니다. [현재 설계](native-cli-core.md)와 [README](../README.md)를 따르세요.
+> 이 문서는 이전 관리형 codexm의 기록입니다. 현재 공개 실행 경로는 채팅 목록·계정·공식 CLI 인계로 축약했습니다. [현재 설계](../../native-cli-core.md)와 [README](../../../README.md)를 따르세요.
 
 # codexm Meteor 로컬 웹 개발 계획
 
 > 과거 계획 기록입니다. 아래 `.home`의 revision pin·제품 설치 호출 방식은
-> 2026-11-01 제거했습니다. 현재 소유권은 [설치 관리](deployment.md)를 따릅니다.
+> 2026-11-01 제거했습니다. 현재 소유권은 [설치 관리](../../deployment.md)를 따릅니다.
 
 작성일: 2026-10-21 · 조사 기준: codexm 0.5.6, 소스 c8d1306
 
-구현 후속: 0.6.0의 [사용 안내와 설계 결정](local-web.md), [검증 기록](web-validation-20261021.md),
-[bridge 계약](../contracts/README.md)을 참고한다. 아래 문서는 착수 당시 계획을 보존한다.
+구현 후속: 0.6.0의 [사용 안내와 설계 결정](../../local-web.md), [검증 기록](web-validation-20261021.md),
+[bridge 계약](../../../contracts/README.md)을 참고한다. 아래 문서는 착수 당시 계획을 보존한다.
 
 ## 1. 결정과 목표
 
@@ -41,7 +41,7 @@
 | 플러그인 명령 훅 | 정확한 관리 명령을 선처리 | 호스트 입력과 패널 진입에 종속 | 웹 자체 명령 팔레트로 직접 실행 |
 | 외부 GUI 대화 인계 | 외부 실행 소유권이 있으면 대기 | 등록만으로 GUI 계정 교체 불가 | 동일 제약 표시, 가능한 인계와 명시적 분기 제공 |
 
-현재 호출 근거는 [TUI](../internal/tui/tui.go), [명령 목록](../internal/tui/commands.go), [플러그인 도구](../internal/plugin/mcp.go), [플러그인 화면](../plugin/ui/app.mjs), [관리 API](../internal/supervisor/api.go)다. 기존 플러그인 HTML을 그대로 옮기기보다는 화면을 React 컴포넌트로 구성하고, 기능과 검증 규칙은 공통 Go 코드에서 재사용한다.
+현재 호출 근거는 [TUI](../../../internal/tui/tui.go), [명령 목록](../../../internal/tui/commands.go), [플러그인 도구](../../../internal/plugin/mcp.go), [플러그인 화면](../../../plugin/ui/app.mjs), [관리 API](../../../internal/supervisor/api.go)다. 기존 플러그인 HTML을 그대로 옮기기보다는 화면을 React 컴포넌트로 구성하고, 기능과 검증 규칙은 공통 Go 코드에서 재사용한다.
 
 기능 동등성의 기준은 플러그인 화면 전체와 CLI 전용 관리 기능을 합친 목록이다. 생성 폼의 고급 설정에는 CLI가 지원하는 모델·추론 강도·읽기 전용·완료 검사·그룹 등도 포함한다. 현재 API의 목표 예산 인자와 fork는 추가 개발이 필요하므로 화면 이식만으로 완료 처리하지 않는다.
 

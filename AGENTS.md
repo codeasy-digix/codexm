@@ -147,4 +147,12 @@
   complete privacy audit of current files, Git history/metadata and release assets.
   Preserve original private backups. Keep unfinished or unaudited history private;
   do not flip repository visibility before the cleaned publication passes checks.
-  Commit and push reviewed source changes; preserve concurrent edits and secrets.
+  Commit only reviewed paths locally. Preserve concurrent edits and secrets.
+  A push, installation or publication needs a separate request.
+
+## Start with the affected boundary
+
+- For CLI resume and account selection, compare [native ownership](docs/native-cli-core.md), [account handoff](docs/account-handoff.md), [account storage](internal/accounts), [CLI entry](internal/cli/compact.go) and [handoff](internal/nativecli/handoff.go). Exercise [handoff tests](internal/nativecli/handoff_test.go) with synthetic state. Keep the [macOS client](apps/macos/README.md) aligned when changing the shared contract.
+- For the [local web UI](docs/local-web.md), start at [web chat](internal/nativecli/web_chat.go), [chat tests](internal/nativecli/web_chat_test.go) and [catalog parity](internal/nativecli/web_catalog_parity_test.go). Check [terminal ownership](crates/terminal) and [Rust integration](docs/rust.md) for changes to session lifetime. A catalog entry is insufficient evidence that another writer has released the session.
+- For a local check, use a temporary home with no live accounts. Run `go test -race ./internal/accounts ./internal/catalog ./internal/bridge ./internal/policy ./internal/webhost` and `go vet ./...`. For web changes run `npm ci`, `npm test` and `npm run typecheck` under [web](web/). For Rust run `cargo test --workspace --locked` from the root. Use a short, private `TMPDIR` on macOS. The [metadata fixture](crates/state-audit/tests/metadata.rs) binds a Unix socket and fails with `SUN_LEN` when the temporary path is too long. Exercise the additional product checks above for the relevant target.
+- Update the linked contract, tests and [deployment notes](docs/deployment.md) together when changing a service boundary. [Historical plans and verification](docs/archive/reviews/README.md) describe specific releases and carry no permission to resume operations.

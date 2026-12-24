@@ -24,8 +24,8 @@ macOS Terminal 앱의 화면 자동 확인은 도구 접근 제한으로 수행�
 시험 supervisor `codexm-product-test-ui`, 작업별 tmux, 공용 데몬 시험 감시 세션과
 복사한 시험 인증은 검사 후 정리했다. 원본 대화·목표 본문·인증 정보는 출력하지 않았다.
 
-이전 기능 보존 목록은 [이동 점검](migration.md), 게시하지 않은 패키지 준비는
-[배포 구조](distribution.md)를 따른다.
+이전 기능 보존 목록은 [이동 점검](../../migration.md), 게시하지 않은 패키지 준비는
+[배포 구조](../../distribution.md)를 따른다.
 
 ## 최종 소스에서 추가 확인
 

@@ -1,4 +1,4 @@
-> 이전 구현 기록입니다. 현재 명령 의미는 [native 계정·터미널 선택](native-account-shell-20261022.md)과 [README](../README.md)를 따릅니다.
+> 이전 구현 기록입니다. 현재 명령 의미는 [native 계정·터미널 선택](../../native-account-shell-20261022.md)과 [README](../../../README.md)를 따릅니다.
 
 # 기본 계정 CLI 인수 수정 계획
 
