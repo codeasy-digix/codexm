@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createECDH, randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -39,7 +39,10 @@ test("Newsdog's private inbox reaches the existing CodexM Web Push sender", asyn
   const alerts = join(directory, "runtime-alerts");
   const record = { service: "newsdog", kind: "uncaughtException", fingerprint: "a".repeat(64), at: now };
   function put(input: unknown, mode = 0o600, suffix = ".json") {
-    writeFileSync(join(alerts, randomUUID() + suffix), JSON.stringify(input), { mode });
+    const file = join(alerts, randomUUID() + suffix);
+    writeFileSync(file, JSON.stringify(input), { mode: 0o600 });
+    // Test rejection of a shared file even with a private umask.
+    chmodSync(file, mode);
   }
   put(record);
   put({ ...record, kind: "console" });
