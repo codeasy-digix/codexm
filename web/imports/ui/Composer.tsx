@@ -14,6 +14,7 @@ import {
 type Props = {
   admin: boolean;
   assigned?: boolean;
+  memberSkills?: boolean;
   principal: string;
   historyScope: string;
   chat: ChatThread;
@@ -50,7 +51,7 @@ type SendReceipt = { status: "pending" | "unknown" | "needs_proof" | "not_sent" 
   thread_id?: string; relay_id?: string; handoff?: string };
 const sendResponseWait = 15_000;
 
-export function Composer({ admin, assigned, principal, historyScope, chat, online, account, accountAvailable, webOnly, history, liveTurn, observedTurn, models,
+export function Composer({ admin, assigned, memberSkills, principal, historyScope, chat, online, account, accountAvailable, webOnly, history, liveTurn, observedTurn, models,
   modelsLoading, modelsFailed, selection, onCommand, onQueueChanged, onSent, pendingAccountChange, switchAccount, suggestion }: Props) {
   const queueModifier = queueModifierForPlatform(navigator.platform);
   const queueShortcut = queueModifier === "Meta" ? "⌘Enter" : "Ctrl+Enter";
@@ -476,7 +477,7 @@ export function Composer({ admin, assigned, principal, historyScope, chat, onlin
         event.currentTarget.value = "";
         void addUploads(files);
       }} />
-      <PromptEditor assigned={assigned} admin={admin} thread={chat.id} account={account} draft={draft} disabled={busy}
+      <PromptEditor assigned={assigned} admin={admin} memberSkills={memberSkills} thread={chat.id} account={account} draft={draft} disabled={busy}
         onChange={next => {
           const { pending, pendingScope } = draftRef.current;
           if (!inFlight.current) save({ ...next, pending, pendingScope, pendingEdited: !!pending });

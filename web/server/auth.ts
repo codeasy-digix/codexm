@@ -19,7 +19,7 @@ const sessionLifetime = 90 * day;
 export const webAdmin = "owner";
 const memberID = /^[0-9a-f]{64}$/;
 const usernamePattern = /^[A-Za-z0-9_.@-]{1,64}$/;
-type Login = { username: string; algorithm: string; iterations: number; salt: string; hash: string; thread?: string; workspace?: string; codex_account?: string };
+type Login = { username: string; algorithm: string; iterations: number; salt: string; hash: string; thread?: string; workspace?: string; codex_account?: string; external_tools?: boolean };
 type Session = { owner: string; expires: number; credential?: string; principal?: string };
 export class LoginError extends Error {
   constructor(message: string, readonly status = 401) { super(message); }
@@ -93,9 +93,13 @@ export class LocalAuth {
     if (row.codex_account !== undefined &&
         (!assigned || typeof row.codex_account !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(row.codex_account) || row.codex_account === "default"))
       throw new Error("invalid assigned Codex account configuration");
+    if (row.external_tools !== undefined &&
+        (!assigned || !row.codex_account || typeof row.external_tools !== "boolean"))
+      throw new Error("invalid assigned tool policy");
     return row;
   }
   passwordEnabled() { return !!this.loginRecord(); }
+  externalTools(principal: string) { return this.loginRecord(principal)?.external_tools === true; }
   assignedThread(principal: string) { return this.loginRecord(principal)?.thread; }
   username(principal: string) { return this.loginRecord(principal)?.username; }
   credential(principal = webAdmin) {

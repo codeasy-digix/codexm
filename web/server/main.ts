@@ -217,7 +217,7 @@ async function body(req: import("node:http").IncomingMessage, limit = 4096) {
         if (req.url === "/auth/ticket") await webAccounts.enroll(principal);
         const result = req.url === "/auth/ticket" ? {
           ticket: auth.ticket(session), principal, admin: principal === webAdmin, historyScope: auth.historyScope(session),
-          assignedThread: auth.assignedThread(principal),
+          assignedThread: auth.assignedThread(principal), memberSkills: auth.externalTools(principal),
         } : {};
         if (cookie) res.setHeader("Set-Cookie", cookie);
         res.end(JSON.stringify(result));
@@ -482,6 +482,7 @@ Meteor.methods({
     const { browser, principal } = identity(this.connection?.id);
     const admin = principal === webAdmin;
     const assigned = auth.assignedThread(principal);
+    const memberSkills = !!assigned && auth.externalTools(principal);
     if (
       typeof method !== "string" ||
       !params ||
@@ -498,7 +499,7 @@ Meteor.methods({
       throw new Meteor.Error("unsupported");
     if (!admin && !webMemberMethods.has(method) && method !== "web.skills")
       throw new Meteor.Error("forbidden", "이 계정에서 사용할 수 없는 기능입니다.");
-    if (assigned && !assignedChatMethods.has(method)) throw new Meteor.Error("forbidden", "지정된 채팅에서만 작업할 수 있습니다.");
+    if (assigned && !assignedChatMethods.has(method) && !(memberSkills && method === "web.skills")) throw new Meteor.Error("forbidden", "지정된 채팅에서만 작업할 수 있습니다.");
     if (spec.mutation && !/^[A-Za-z0-9_-]{16,128}$/.test(operation))
       throw new Meteor.Error("invalid_input", "요청 ID가 필요합니다.");
     if (!spec.mutation && method.startsWith("web.")) this.unblock();
@@ -512,10 +513,10 @@ Meteor.methods({
       // bridge resolves any assigned runtime account from the operator grant.
       params = { ...params, web_principal: principal };
       if (!admin) {
-        if (method === "web.skills") return [];
+        if (method === "web.skills" && !memberSkills) return [];
         if (method === "web.create") params = { web_principal: principal };
         if (method === "web.send" && (params.gui_handoff || params.mode === "relay" ||
-          params.switch_account || params.goal || params.plan || (Array.isArray(params.skills) && params.skills.length)))
+          params.switch_account || params.goal || params.plan || (!memberSkills && Array.isArray(params.skills) && params.skills.length)))
           throw new Meteor.Error("forbidden", "회원 채팅에서는 일반 메시지를 보낼 수 있습니다.");
         if (method === "web.queueUpdate" && params.switch_account)
           throw new Meteor.Error("forbidden", "회원 채팅의 실행 계정은 변경할 수 없습니다.");

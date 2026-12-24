@@ -250,6 +250,35 @@ Codex 로그인을 선택해도 회원과 별도 실행 환경을 사용한다. 
   실행 직전 배정과 로그인 정보를 다시 확인한다. 일시 중지나 전송 결과 확인 대기는 유지한다.
 - 기존 GUI·CLI가 채팅을 점유하거나 Codex 기본 대기 입력이 남아 있으면 회원이 가로채지 않는다.
 
+### 배정 회원의 외부 도구
+
+기본값은 꺼짐이다. 웹 운영자는 이미 배정한 회원과 그 회원에 고정한 Codex 로그인 이름을
+함께 지정해 권한을 변경한다. 변경 후 해당 회원은 다시 로그인한다.
+
+```sh
+codexm web user --member --username MEMBER_NAME --codex-account ACCOUNT_NAME --external-tools on
+codexm web user --member --username MEMBER_NAME --codex-account ACCOUNT_NAME --external-tools off
+```
+
+켜면 해당 프로젝트에서 외부 네트워크와 API 호출, 실시간 웹 검색, 계정에 연결된 앱과
+플러그인, 전용 환경의 MCP 서버와 스킬을 쓸 수 있다. 입력란에 `$`를 입력하면 스킬을
+선택할 수 있다. 연결 서비스의 인증과 작업별 동의가 추가로 필요할 수 있다.
+민감한 프로젝트 자료를 외부로 전송할 수 있는 권한이므로 신뢰하는 회원에게만 허용한다.
+별도 환경은 `web/member-tools/<account>-<member-id>` 아래에 생성된다. 로컬 MCP는 운영자가
+이 환경의 `config.toml`에 등록한 서버만 허용한다. 관리자 설정, 터미널, GUI 조작은
+열리지 않는다. 채팅, 작업 폴더 또는 실행 계정을 재배정하면 권한은 꺼진다.
+진행 중인 작업은 중단하지 않으며 다음 실행 시점에 권한을 다시 확인한다.
+
+배정 프로젝트의 파일을 코드 실행 도구로 열고 수정하려면 외부 도구를 허용한 회원에
+`--workspace-tools on`을 설정한다. 프로젝트 소스와 작업용 데이터는 읽고 쓸 수 있고
+Git 이력은 읽을 수 있다. 인증 설정, 로컬 서비스 DB, 고객 보고서 디렉터리는 보호한다.
+운영 서비스 배포 권한은 별도로 등록된 프로젝트 운영 도구에서 관리한다.
+
+```sh
+codexm web user --member --username MEMBER_NAME --codex-account ACCOUNT_NAME --workspace-tools on
+codexm web user --member --username MEMBER_NAME --codex-account ACCOUNT_NAME --workspace-tools off
+```
+
 ### macOS 웹 서비스의 파일 권한
 
 고정된 **CodexM Web.app**이 launchd 작업의 부모로 실행되면 macOS는 그 앱에 웹 서비스의

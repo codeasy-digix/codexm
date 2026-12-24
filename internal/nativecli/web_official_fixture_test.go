@@ -21,26 +21,27 @@ import (
 
 // An isolated official app-server and a local model stub for web protocol tests.
 type guiControlFixture struct {
-	t              *testing.T
-	ctx            context.Context
-	c              config.Config
-	binary         string
-	cmd            *exec.Cmd
-	client         *cr.Client
-	socket         string
-	active         chan struct{}
-	release        chan struct{}
-	releaseForeign chan struct{}
-	foreignUpdate  chan struct{}
-	once           sync.Once
-	mu             sync.Mutex
-	bodies         []string
-	keys           []string // Synthetic local-provider credentials only.
-	responseText   string
-	commandFixture bool
-	quotaFailure   chan struct{}
-	quotaAccount   string
-	quotaWindow    string
+	t               *testing.T
+	ctx             context.Context
+	c               config.Config
+	binary          string
+	cmd             *exec.Cmd
+	client          *cr.Client
+	socket          string
+	active          chan struct{}
+	release         chan struct{}
+	releaseForeign  chan struct{}
+	foreignUpdate   chan struct{}
+	once            sync.Once
+	mu              sync.Mutex
+	bodies          []string
+	keys            []string // Synthetic local-provider credentials only.
+	responseText    string
+	commandFixture  bool
+	codeModeFixture string
+	quotaFailure    chan struct{}
+	quotaAccount    string
+	quotaWindow     string
 }
 
 func newGUIControlFixture(t *testing.T, transport string) *guiControlFixture {
@@ -79,6 +80,7 @@ func newGUIControlFixtureDuration(t *testing.T, transport string, timeout time.D
 		f.keys = append(f.keys, r.Header.Get("Authorization"))
 		responseText := f.responseText
 		commandFixture := f.commandFixture
+		codeModeFixture := f.codeModeFixture
 		quotaFailure := f.quotaFailure
 		quotaAccount := f.quotaAccount
 		f.mu.Unlock()
@@ -119,6 +121,13 @@ func newGUIControlFixtureDuration(t *testing.T, transport string, timeout time.D
 				(strings.Contains(string(body), "fixture-own-choice") || strings.Contains(string(body), "기본 방식")) {
 				responseText = "웹에서 보낸 답변을 받았습니다."
 			}
+		}
+		if codeModeFixture != "" && strings.Contains(string(body), "WEB_WORKSPACE_CODE_TEST") && !strings.Contains(string(body), "workspace-code-probe") {
+			writeFixtureStreamEvent(w, map[string]any{"type": "response.output_item.done", "output_index": 0, "item": map[string]any{
+				"type": "custom_tool_call", "name": "exec", "namespace": "functions", "call_id": "workspace-code-probe", "input": codeModeFixture,
+			}})
+			fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"fixture-response\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2}}}\n\n")
+			return
 		}
 		if commandFixture && strings.Contains(string(body), "WEB_COMMAND_FIXTURE") && !strings.Contains(string(body), "web-fixture-command") {
 			var request struct {

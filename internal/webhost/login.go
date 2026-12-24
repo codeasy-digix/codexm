@@ -20,14 +20,16 @@ import (
 )
 
 type loginRecord struct {
-	Username   string `json:"username"`
-	Algorithm  string `json:"algorithm"`
-	Iterations int    `json:"iterations"`
-	Salt       string `json:"salt"`
-	Hash       string `json:"hash"`
-	Thread     string `json:"thread,omitempty"`
-	Workspace  string `json:"workspace,omitempty"`
-	Account    string `json:"codex_account,omitempty"`
+	Username       string `json:"username"`
+	Algorithm      string `json:"algorithm"`
+	Iterations     int    `json:"iterations"`
+	Salt           string `json:"salt"`
+	Hash           string `json:"hash"`
+	Thread         string `json:"thread,omitempty"`
+	Workspace      string `json:"workspace,omitempty"`
+	Account        string `json:"codex_account,omitempty"`
+	ExternalTools  bool   `json:"external_tools,omitempty"`
+	WorkspaceTools bool   `json:"workspace_tools,omitempty"`
 }
 
 var webUsername = regexp.MustCompile(`^[A-Za-z0-9_.@-]{1,64}$`)
@@ -111,6 +113,7 @@ func saveScopedLogin(state, username, password string, member bool, thread, work
 	if err != nil {
 		return err
 	}
+	externalTools, workspaceTools := false, false
 	// A password reset must not turn an assigned account into an ordinary member.
 	if member && assignedErr == nil {
 		previous, err := readAssignedLogin(path, username)
@@ -123,9 +126,13 @@ func saveScopedLogin(state, username, password string, member bool, thread, work
 		if account == "" {
 			account = previous.Account
 		}
+		externalTools = previous.ExternalTools && account != "" && account == previous.Account &&
+			thread == previous.Thread && workspace == previous.Workspace
+		workspaceTools = externalTools && previous.WorkspaceTools
 	}
 	return writeLogin(path, loginRecord{Username: username, Algorithm: "pbkdf2-sha256", Iterations: 600000,
-		Salt: hex.EncodeToString(salt), Hash: hex.EncodeToString(hash), Thread: thread, Workspace: workspace, Account: account})
+		Salt: hex.EncodeToString(salt), Hash: hex.EncodeToString(hash), Thread: thread, Workspace: workspace, Account: account,
+		ExternalTools: externalTools, WorkspaceTools: workspaceTools})
 }
 
 func readAssignedLogin(path, username string) (loginRecord, error) {
@@ -166,6 +173,51 @@ func bindAssignedLogin(state, username, account string) error {
 		return err
 	}
 	row.Account = account
+	row.ExternalTools = false // An opt-in never follows a change of execution account.
+	row.WorkspaceTools = false
+	return writeLogin(path, row)
+}
+
+// setAssignedTools changes only a verified, existing assignment. Requiring
+// the pinned account prevents accidentally enabling a different login.
+func setAssignedTools(state, username, account string, enabled bool) error {
+	return setAssignedToolGrant(state, username, account, false, enabled)
+}
+
+func setAssignedWorkspaceTools(state, username, account string, enabled bool) error {
+	return setAssignedToolGrant(state, username, account, true, enabled)
+}
+
+func setAssignedToolGrant(state, username, account string, workspace, enabled bool) error {
+	if !webUsername.MatchString(username) || !config.Nickname.MatchString(account) || account == "default" {
+		return errors.New("a member username and a named Codex account are required")
+	}
+	lock, err := lockWebLogin(state)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	path := filepath.Join(state, "assigned-members", filepath.Base(memberLoginPath(state, username)))
+	row, err := readAssignedLogin(path, username)
+	if err != nil {
+		return err
+	}
+	if row.Account != account {
+		return errors.New("the named account does not match this existing assignment")
+	}
+	before := row
+	if workspace {
+		if enabled && !row.ExternalTools {
+			return errors.New("enable external tools for the isolated project runtime first")
+		}
+		row.WorkspaceTools = enabled
+	} else {
+		row.ExternalTools = enabled
+		row.WorkspaceTools = enabled && row.WorkspaceTools
+	}
+	if row == before {
+		return nil
+	}
 	return writeLogin(path, row)
 }
 

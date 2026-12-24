@@ -17,10 +17,11 @@ const commands: Entry[] = [
 
 const ownerCommands = new Set(["goal", "plan", "review"]);
 
-export function PromptEditor({ admin, assigned, thread, account, draft, disabled, placeholder, suggestion,
+export function PromptEditor({ admin, assigned, memberSkills, thread, account, draft, disabled, placeholder, suggestion,
   enterInsertsNewline, onChange, onCommand, onKeyDown }: {
   admin: boolean;
   assigned?: boolean;
+  memberSkills?: boolean;
   thread: string;
   account: string;
   draft: PromptDraft;
@@ -32,6 +33,7 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
   onCommand: (command: ChatCommand) => void;
   onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
 }) {
+  const canUseSkills = admin || (assigned && memberSkills === true);
   const editor = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const menuID = useId();
@@ -58,7 +60,7 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
   }, [menuOpen]);
 
   useEffect(() => {
-    if (!admin || !requested) return;
+    if (!canUseSkills || !requested) return;
     let closed = false;
     setAvailable([]);
     setStatus("loading");
@@ -66,9 +68,9 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
       if (!closed) { setAvailable(skills); setStatus("ready"); }
     }).catch(() => { if (!closed) setStatus("error"); });
     return () => { closed = true; };
-  }, [admin, thread, account, requested]);
+  }, [canUseSkills, thread, account, requested]);
 
-  const showSkills = admin && !!range && (range.prefix === "$" || range.search !== "");
+  const showSkills = canUseSkills && !!range && (range.prefix === "$" || range.search !== "");
   const standalone = range && !(draft.text.slice(0, range.start) + draft.text.slice(range.end)).trim();
   const entries: Entry[] = !range ? [] : [
     ...(range.prefix === "/" ? commands.filter(item => item.name.includes(range.search) &&
@@ -85,8 +87,8 @@ export function PromptEditor({ admin, assigned, thread, account, draft, disabled
   function updateRange(text: string, caret: number) {
     const next = composing.current ? undefined : promptMenuRange(text, caret);
     setCursor(0);
-    setRange(!admin && next?.prefix === "$" ? undefined : next);
-    if (admin && next && (next.prefix === "$" || next.search)) setRequested(true);
+    setRange(!canUseSkills && next?.prefix === "$" ? undefined : next);
+    if (canUseSkills && next && (next.prefix === "$" || next.search)) setRequested(true);
   }
 
   function pick(item: Entry) {

@@ -16,11 +16,13 @@ import (
 // does not change native ownership. Background delivery reopens the current
 // operator grant instead of inheriting permissions from the queue dispatcher.
 type webAssignment struct {
-	Username  string
-	Thread    string
-	Workspace string
-	Account   string `json:"codex_account,omitempty"`
-	principal string
+	Username       string
+	Thread         string
+	Workspace      string
+	Account        string `json:"codex_account,omitempty"`
+	ExternalTools  bool   `json:"external_tools,omitempty"`
+	WorkspaceTools bool   `json:"workspace_tools,omitempty"`
+	principal      string
 }
 
 type webAssignmentKey struct{}
@@ -54,6 +56,9 @@ func readWebAssignment(c config.Config, principal string) (*webAssignment, error
 	if grant.Account != "" && (!config.Nickname.MatchString(grant.Account) || grant.Account == "default") {
 		return nil, errWebMemberPermissions
 	}
+	if (grant.ExternalTools && grant.Account == "") || (grant.WorkspaceTools && !grant.ExternalTools) {
+		return nil, errWebMemberPermissions
+	}
 	canonical, err := filepath.EvalSymlinks(grant.Workspace)
 	if err != nil || canonical != grant.Workspace {
 		return nil, errWebMemberPermissions
@@ -63,7 +68,7 @@ func readWebAssignment(c config.Config, principal string) (*webAssignment, error
 }
 
 func (g *webAssignment) permits(method string, p webParams) bool {
-	if (p.Account != "" && p.Account != "default") || p.SwitchAccount || p.GUIHandoff || p.Goal || p.Plan || len(p.SkillIDs) != 0 {
+	if (p.Account != "" && p.Account != "default") || p.SwitchAccount || p.GUIHandoff || p.Goal || p.Plan || (len(p.SkillIDs) != 0 && (method != "web.send" || !g.ExternalTools)) {
 		return false
 	}
 	if method == "web.models" && p.Thread == "" {
@@ -75,6 +80,8 @@ func (g *webAssignment) permits(method string, p webParams) bool {
 	switch method {
 	case "web.thread", "web.history", "web.items", "web.item", "web.pending", "web.activity", "web.artifact", "web.artifacts", "web.models", "web.interrupt", "web.resume", "web.sendStatus":
 		return true
+	case "web.skills":
+		return g.ExternalTools
 	case "web.send":
 		return p.Mode == "immediate" || p.Mode == "steer" || p.Mode == "queue"
 	case "web.queueCancel", "web.queueUpdate":
@@ -83,7 +90,20 @@ func (g *webAssignment) permits(method string, p webParams) bool {
 	return false
 }
 
-func (g *webAssignment) binding() string { return g.principal + ":" + g.Workspace }
+func (g *webAssignment) toolMember() string {
+	if g != nil && g.ExternalTools && g.Account != "" {
+		return g.principal
+	}
+	return ""
+}
+
+func (g *webAssignment) binding() string {
+	binding := g.principal + ":" + g.toolMember() + ":" + g.Workspace
+	if g.WorkspaceTools {
+		binding += ":workspace-tools"
+	}
+	return binding
+}
 
 func (g *webAssignment) executionAccount() string {
 	if g.Account == "" {
@@ -94,7 +114,7 @@ func (g *webAssignment) executionAccount() string {
 
 func (g *webAssignment) verifiedConnection(id string, c *webConnection) bool {
 	return id == g.Thread && c != nil && c.memberRuntime &&
-		c.account == g.executionAccount() && c.memberVerified(id, g.binding())
+		c.account == g.executionAccount() && c.toolMember == g.toolMember() && c.memberVerified(id, g.binding())
 }
 
 func (g *webAssignment) ownsWriter(id string, owner *webInputOwner) bool {
@@ -107,6 +127,23 @@ func (g *webAssignment) filesystem(uploads string) map[string]string {
 	fs := map[string]string{":minimal": "read", g.Workspace: "write", uploads: "read"}
 	for _, path := range []string{".git", ".codex", ".env", ".env.*", ".npmrc", "private", ".meteor/local"} {
 		fs[filepath.Join(g.Workspace, path)] = "none"
+	}
+	if g.WorkspaceTools {
+		fs[filepath.Join(g.Workspace, ".git")] = "read"
+		delete(fs, filepath.Join(g.Workspace, "private"))
+		fs[filepath.Join(g.Workspace, "private", "reports")] = "none"
+		// Git and the project test commands use binaries and libraries from the
+		// macOS developer tools and Homebrew. Their settings and data stay outside
+		// the profile, apart from the system OpenSSL configuration and CA bundle.
+		for _, path := range []string{
+			"/Library/Developer/CommandLineTools",
+			"/opt/homebrew/bin", "/opt/homebrew/Cellar", "/opt/homebrew/lib", "/opt/homebrew/opt",
+			"/opt/homebrew/etc/openssl@4/openssl.cnf", "/opt/homebrew/etc/ca-certificates/cert.pem",
+		} {
+			if _, err := os.Stat(path); err == nil {
+				fs[path] = "read"
+			}
+		}
 	}
 	return fs
 }

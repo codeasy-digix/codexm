@@ -105,6 +105,8 @@ func Command(ctx context.Context, c config.Config, self string, args []string, o
 	passwordStdin := f.Bool("password-stdin", false, "read web password from stdin (web user)")
 	member := f.Bool("member", false, "create or update a separate web member (web user)")
 	assigned := f.String("thread", "", "restrict this member to one existing chat and its project directory")
+	tools := f.String("external-tools", "", "on or off for an existing member and pinned Codex account (web user)")
+	workspaceTools := f.String("workspace-tools", "", "on or off for workspace code tools in an existing assigned runtime (web user)")
 	account := f.String("codex-account", "", "use this named Codex login for the assigned chat (web user)")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -116,16 +118,44 @@ func Command(ctx context.Context, c config.Config, self string, args []string, o
 		*bundle = filepath.Join(filepath.Dir(self), "web", "bundle")
 	}
 	state := filepath.Join(c.StateDir(), "web")
+	if *tools != "" && *workspaceTools != "" {
+		return errors.New("choose --external-tools or --workspace-tools")
+	}
+	toolMode := *tools
+	if *workspaceTools != "" {
+		toolMode = *workspaceTools
+	}
+	if toolMode != "" && (action != "user" || !*member || *account == "" || *assigned != "" || *passwordStdin ||
+		(toolMode != "on" && toolMode != "off")) {
+		return errors.New("set tools with web user --member --username NAME --codex-account ACCOUNT and an on or off value")
+	}
 	if action == "user" {
 		if *account != "" {
 			if !*member {
 				return errors.New("--codex-account requires --member with an assigned chat")
 			}
-			if err := accounts.ValidateNativeAccount(c, *account); err != nil {
-				return err
+			// Revocation remains possible after a login expires or is removed.
+			if toolMode != "off" {
+				if err := accounts.ValidateNativeAccount(c, *account); err != nil {
+					return err
+				}
+				if slices.Contains(c.AccountRegistry.Removed, *account) || accounts.InspectIdentity(c, *account).Key == "" {
+					return errors.New("a registered Codex login with a verifiable identity is required")
+				}
 			}
-			if slices.Contains(c.AccountRegistry.Removed, *account) || accounts.InspectIdentity(c, *account).Key == "" {
-				return errors.New("a registered Codex login with a verifiable identity is required")
+			if *workspaceTools != "" {
+				if err := setAssignedWorkspaceTools(state, *username, *account, toolMode == "on"); err != nil {
+					return err
+				}
+				fmt.Fprintln(out, "Assigned workspace tools:", toolMode)
+				return nil
+			}
+			if *tools != "" {
+				if err := setAssignedTools(state, *username, *account, *tools == "on"); err != nil {
+					return err
+				}
+				fmt.Fprintln(out, "Assigned external tools:", *tools)
+				return nil
 			}
 			if *assigned == "" {
 				if *passwordStdin {

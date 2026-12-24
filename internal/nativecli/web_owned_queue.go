@@ -537,7 +537,7 @@ func (w *WebChat) advanceOwnedQueue(ctx context.Context, id string) error {
 	}
 	if next.Principal != "" {
 		grant, err := readWebAssignment(w.c, next.Principal)
-		if err != nil || grant == nil || grant.Thread != id || next.GUIWriter != nil {
+		if err != nil || grant == nil || grant.Thread != id || next.GUIWriter != nil || (len(next.Skills) != 0 && !grant.ExternalTools) {
 			return w.noteQueueWait(id, q, index, errWebMemberPermissions)
 		}
 		ctx = context.WithValue(ctx, webAssignmentKey{}, grant)
@@ -644,7 +644,7 @@ func (w *WebChat) startQueuedInput(ctx context.Context, owner *webInputOwner, id
 	next := &q[index]
 	if next.Principal != "" {
 		grant, err := readWebAssignment(w.c, next.Principal)
-		if err != nil || grant == nil || !grant.ownsWriter(id, owner) {
+		if err != nil || grant == nil || !grant.ownsWriter(id, owner) || (len(next.Skills) != 0 && !grant.ExternalTools) {
 			return w.noteQueueWait(id, q, index, errWebMemberPermissions)
 		}
 	} else if assignedProject(ctx) != nil {

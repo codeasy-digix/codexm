@@ -274,7 +274,8 @@ func (w *WebChat) send(ctx context.Context, c *webConnection, r Request, p webPa
 	if err != nil {
 		return nil, err
 	}
-	if (member != "" || assignedProject(ctx) != nil) && (p.Goal || p.Plan || len(p.SkillIDs) > 0 || p.GUIHandoff || p.SwitchAccount || p.Mode == "relay") {
+	grant := assignedProject(ctx)
+	if (member != "" || grant != nil) && (p.Goal || p.Plan || (len(p.SkillIDs) > 0 && grant.toolMember() == "") || p.GUIHandoff || p.SwitchAccount || p.Mode == "relay") {
 		return nil, errWebMemberPermissions
 	}
 	if p.Mode == "relay" {

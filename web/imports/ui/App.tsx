@@ -583,7 +583,7 @@ export function App() {
       {chat&&!isArchived&&<Composer principal={access.principal || ""}
         historyScope={access.historyScope}
         key={chat.id}
-        assigned={!!assigned} admin={access.admin}
+        assigned={!!assigned} admin={access.admin} memberSkills={!!assigned && access.memberSkills}
         chat={chat}
         online={canEditSettings}
         account={account}

@@ -372,6 +372,54 @@ test("an assigned login opens one existing native chat and can work only there",
   } finally { await Promise.all([page.close(), admin.close()]); }
 });
 
+test("the external tools grant enables the skill picker for just the assigned chat", async ({ page }) => {
+  test.setTimeout(90_000);
+  const data = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const { assigned } = JSON.parse(readFileSync(credentials!, "utf8"));
+  test.skip(!assigned);
+  const account = "first-browser-login";
+  const policy = (value: "on" | "off") => execFileSync(binary!, [
+    "--config", data.config, "web", "user", "--member", "--username", assigned.username,
+    "--codex-account", account, "--external-tools", value,
+  ], { env: { ...process.env, HOME: data.home }, timeout: 15_000 });
+  const login = async () => {
+    const response = await page.request.post(url + "/auth/login", { headers: { Origin: url! }, data: assigned });
+    expect(response.status()).toBe(200);
+    await page.goto(url + "/chat/" + data.catchup);
+    await expect(page.locator(".conversation")).toHaveAttribute("data-thread-id", data.catchup);
+  };
+  await login();
+  const id = await page.evaluate(() => (window as any).Meteor.userId());
+  expect(id).toMatch(/^[a-f0-9]{64}$/);
+  const params = { thread_id: data.catchup, external_tools: true };
+  expect((await call(page, "web.skills", params)).code).toBe("forbidden");
+  const home = join(data.state, "member-tools", account + "-" + id);
+  mkdirSync(join(home, "skills", "member-proof"), { recursive: true, mode: 0o700 });
+  writeFileSync(join(home, "config.toml"), readFileSync(join(data.state, "member-runtime", account, "config.toml")), { mode: 0o600 });
+  writeFileSync(join(home, "skills", "member-proof", "SKILL.md"),
+    "---\nname: member-proof\ndescription: Local proof skill.\n---\n\nMEMBER_PROOF\n", { mode: 0o600 });
+  await page.goto("about:blank");
+  policy("on");
+  try {
+    await login();
+    expect((await call(page, "web.skills", { thread_id: data.archived })).code).toBe("chat_not_found");
+    expect((await call(page, "web.create")).code).toBe("forbidden");
+    const input = page.getByRole("textbox", { name: "메시지", exact: true });
+    await input.fill("$member-proof");
+    await page.getByRole("option", { name: /member-proof/ }).click();
+    await expect(page.getByRole("button", { name: "member-proof 스킬 제거" })).toBeVisible();
+    await input.fill("TOOL_MEMBER_FIXTURE");
+    await page.getByRole("button", { name: "즉시 실행", exact: true }).click();
+    const turn = page.locator("article.turn").filter({ hasText: "TOOL_MEMBER_FIXTURE" });
+    await expect(turn.locator(".assistant-message").last()).toBeVisible();
+    await page.goto("about:blank");
+  } finally {
+    policy("off");
+  }
+  await login();
+  expect((await call(page, "web.skills", params)).code).toBe("forbidden");
+});
+
 test("assigned conversation export and search enforce the authenticated scope", async ({ page }) => {
   const data = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   const { assigned } = JSON.parse(readFileSync(credentials!, "utf8"));

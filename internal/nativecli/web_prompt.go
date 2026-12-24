@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -32,6 +33,22 @@ func (w *WebChat) listPromptSkills(ctx context.Context, c *webConnection, id str
 	if err != nil || thread == nil || thread.Cwd == "" {
 		return nil, errors.New("이 채팅의 작업 폴더를 확인할 수 없습니다.")
 	}
+	cwd := thread.Cwd
+	var toolHome string
+	if c.memberRuntime {
+		grant := assignedProject(ctx)
+		if grant == nil || c.toolMember == "" || grant.toolMember() != c.toolMember || c.account != grant.Account {
+			return nil, errWebMemberPermissions
+		}
+		cwd = grant.workspaceForThread(id, cwd)
+		if cwd == "" {
+			return nil, errWebMemberPermissions
+		}
+		toolHome, err = filepath.EvalSymlinks(memberToolsHome(w.c, c.account, c.toolMember))
+		if err != nil {
+			return nil, errWebMemberPermissions
+		}
+	}
 	var response struct {
 		Data []struct {
 			Skills []struct {
@@ -40,7 +57,7 @@ func (w *WebChat) listPromptSkills(ctx context.Context, c *webConnection, id str
 			}
 		}
 	}
-	if err := c.client.Call(ctx, "skills/list", map[string]any{"cwds": []string{thread.Cwd}}, &response); err != nil {
+	if err := c.client.Call(ctx, "skills/list", map[string]any{"cwds": []string{cwd}}, &response); err != nil {
 		return nil, err
 	}
 	result := []webSkill{}
@@ -49,6 +66,13 @@ func (w *WebChat) listPromptSkills(ctx context.Context, c *webConnection, id str
 		for _, skill := range project.Skills {
 			if !skill.Enabled || skill.Name == "" || skill.Path == "" {
 				continue
+			}
+			if toolHome != "" {
+				resolved, err := filepath.EvalSymlinks(skill.Path)
+				if err != nil || (!strings.HasPrefix(resolved, filepath.Join(toolHome, "skills")+string(filepath.Separator)) &&
+					!strings.HasPrefix(resolved, filepath.Join(toolHome, "plugins", "cache")+string(filepath.Separator))) {
+					continue
+				}
 			}
 			id := fmt.Sprintf("%x", sha256.Sum256([]byte(skill.Name+"\x00"+skill.Path)))
 			if seen[id] {

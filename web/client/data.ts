@@ -10,7 +10,7 @@ import { currentSubscription, restoreCurrentPushSubscription } from "./push";
 export const queueDraftKeyPrefix = "codexm.queueDraft.";
 type AccessStatus = "checking" | "authenticated" | "anonymous" | "unavailable";
 Accounts.config({ forbidClientAccountCreation: true, useHttpOnlyCookies: true } as any);
-type WebIdentity = { principal: string; admin: boolean; historyScope: string; assignedThread?: string };
+type WebIdentity = { principal: string; admin: boolean; historyScope: string; assignedThread?: string; memberSkills?: boolean };
 let state: Data = {};
 let access: WebIdentity & { status: AccessStatus; message: string; password: boolean; online: boolean } =
   { status: "checking", message: "", password: true, online: false, principal: "", admin: false, historyScope: "" };
@@ -152,7 +152,7 @@ export function mutationUnconfirmed(error: unknown) {
 let subscription: Meteor.SubscriptionHandle | undefined;
 let authEpoch = 0;
 let checking: Promise<void> | undefined;
-type TicketReply = { ticket?: string; principal?: string; admin?: boolean; historyScope?: string; assignedThread?: string; password?: boolean; error?: string };
+type TicketReply = { ticket?: string; principal?: string; admin?: boolean; historyScope?: string; assignedThread?: string; memberSkills?: boolean; password?: boolean; error?: string };
 let ticketCheck: { startedAt: number; result: Promise<TicketReply | null> } | undefined;
 let authRetry: ReturnType<typeof setTimeout> | undefined;
 let retryDelay = 1000;
@@ -292,7 +292,7 @@ export function authenticate(message?: string): Promise<void> {
       const historyScope = typeof data.historyScope === "string" && /^[a-f0-9]{64}$/.test(data.historyScope) ? data.historyScope : "";
       if (access.historyScope !== historyScope) void forgetBrowserHistory(access.historyScope);
       setAccess("authenticated", "", access.password, true, { principal: data.principal, admin: data.admin === true,
-        historyScope, assignedThread: data.assignedThread });
+        historyScope, assignedThread: data.assignedThread, memberSkills: data.memberSkills === true });
       if (data.admin === true) void restoreCurrentPushSubscription().catch(() => {});
     } catch (error) {
       retryAuthentication(epoch, (error as Error).message);

@@ -26,6 +26,8 @@ func (w *WebChat) chatConnection(ctx context.Context, account string, member boo
 		account = "default"
 	}
 	slot := account
+	var toolMember string
+	var workspaceTools bool
 	if member {
 		if !w.webOnly {
 			return nil, errWebMemberPermissions
@@ -35,6 +37,13 @@ func (w *WebChat) chatConnection(ctx context.Context, account string, member boo
 			account = grant.executionAccount()
 			if grant.Account != "" {
 				slot += ":" + account
+				if toolMember = grant.toolMember(); toolMember != "" {
+					slot += ":tools:" + toolMember
+					workspaceTools = grant.WorkspaceTools
+					if workspaceTools {
+						slot += ":workspace"
+					}
+				}
 			}
 		} else if account != "default" {
 			return nil, errWebMemberPermissions
@@ -113,6 +122,10 @@ func (w *WebChat) chatConnection(ctx context.Context, account string, member boo
 	home := config.Expand(w.c.Runtime.SharedCodexHome)
 	shared, _ := json.Marshal(home)
 	args := []string{"--no-daemon", "-c", "sqlite_home=" + string(shared), "-c", `cli_auth_credentials_store="file"`}
+	if workspaceTools {
+		// The official app-server starts the code-mode host before loading a thread.
+		args = append(args, "-c", "features.code_mode_host=true")
+	}
 	if !member {
 		args = append(args, "-c", "features.default_mode_request_user_input=true")
 		if marketplace := webComputerUseMarketplace(w.c, runtimeAccount); marketplace != "" {
@@ -133,11 +146,16 @@ func (w *WebChat) chatConnection(ctx context.Context, account string, member boo
 		return nil, err
 	}
 	if member {
-		isolated, err := prepareWebMemberHome(w.c, runtimeAccount)
+		isolated, err := prepareMemberHome(w.c, runtimeAccount, toolMember)
 		if err != nil {
 			return nil, err
 		}
 		cmd.Env = slices.DeleteFunc(cmd.Env, func(s string) bool { return strings.HasPrefix(s, "CODEX_HOME=") })
+		if toolMember != "" {
+			// Keep host-level skill and configuration discovery out of this runtime.
+			cmd.Env = slices.DeleteFunc(cmd.Env, func(s string) bool { return strings.HasPrefix(s, "HOME=") })
+			cmd.Env = append(cmd.Env, "HOME="+isolated)
+		}
 		cmd.Env = append(cmd.Env, "CODEX_HOME="+isolated)
 		cmd.Dir = isolated
 	}
@@ -158,7 +176,7 @@ func (w *WebChat) chatConnection(ctx context.Context, account string, member boo
 	}
 	w.generation++
 	c := &webConnection{client: client, process: process, account: account, loginName: runtimeAccount, login: identity,
-		generation: w.generation, stateDir: w.c.StateDir(), inUse: 1, pending: map[string]cr.Message{}, memberRuntime: member}
+		generation: w.generation, stateDir: w.c.StateDir(), inUse: 1, pending: map[string]cr.Message{}, memberRuntime: member, toolMember: toolMember}
 	w.connections[slot] = c
 	go c.events(w.ctx)
 	return c, nil

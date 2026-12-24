@@ -132,6 +132,7 @@ type webConnection struct {
 	planMode      map[string]bool
 	contextUse    map[string]webContextUsage
 	memberRuntime bool
+	toolMember    string // Non-empty only for an isolated, explicitly enabled assignment.
 	memberThreads map[string]string
 }
 
@@ -467,7 +468,7 @@ func (w *WebChat) prepare(ctx context.Context, c *webConnection, id string) erro
 	}
 	binding := member
 	if grant := assignedProject(ctx); grant != nil {
-		if !c.memberRuntime || c.account != grant.executionAccount() || grant.Thread != id ||
+		if !c.memberRuntime || c.toolMember != grant.toolMember() || c.account != grant.executionAccount() || grant.Thread != id ||
 			(member != "" && member != grant.principal) {
 			return errWebMemberPermissions
 		}

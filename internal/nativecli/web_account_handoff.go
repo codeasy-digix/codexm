@@ -23,7 +23,7 @@ var errWebOtherOwner = errors.New("다른 앱의 채팅 제어 연결을 확인�
 var errWebWriterStillHeld = errors.New("기존 실행에서 채팅 잠금이 풀리지 않았습니다.")
 
 func sameWebLogin(a, b *webConnection) bool {
-	return a == b || (a.memberRuntime == b.memberRuntime && a.login.Key != "" && a.login.Key == b.login.Key)
+	return a == b || (a.memberRuntime == b.memberRuntime && a.toolMember == b.toolMember && a.login.Key != "" && a.login.Key == b.login.Key)
 }
 
 func (w *WebChat) interruptWebThread(ctx context.Context, operation string, p webParams) (any, error) {

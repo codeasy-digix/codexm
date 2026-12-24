@@ -137,3 +137,95 @@ func TestAssignedLoginCannotDowngradeToOrdinaryMember(t *testing.T) {
 		t.Fatal("assigned username was accepted for the administrator")
 	}
 }
+
+func TestAssignedToolsAreAnExplicitGrantForOneBinding(t *testing.T) {
+	dir := t.TempDir()
+	const user, runner = "project-member", "project-account"
+	const thread = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001"
+	if err := saveLogin(dir, "owner", "fixture-password"); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveScopedLogin(dir, user, "fixture-password", true, thread, dir, runner); err != nil {
+		t.Fatal(err)
+	}
+	read := func() loginRecord {
+		t.Helper()
+		row, err := readAssignedLogin(filepath.Join(dir, "assigned-members", filepath.Base(memberLoginPath(dir, user))), user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	before := read()
+	for _, pair := range [][2]string{{user, "other"}, {user, "default"}, {"other", runner}, {"owner", runner}} {
+		if err := setAssignedTools(dir, pair[0], pair[1], true); err == nil {
+			t.Fatal("granted to an unmatched login")
+		}
+	}
+	if before.ExternalTools || read() != before {
+		t.Fatal("unexpected default or mutated grant")
+	}
+	for _, on := range []bool{true, true, false, true} {
+		if err := setAssignedTools(dir, user, runner, on); err != nil {
+			t.Fatal(err)
+		}
+		want := before
+		want.ExternalTools = on
+		if read() != want {
+			t.Fatal("changes escaped the tool setting")
+		}
+	}
+	if err := saveWebLogin(dir, user, "new-fixture-password", true); err != nil || !read().ExternalTools {
+		t.Fatal("a password change lost the policy", err)
+	}
+	if err := bindAssignedLogin(dir, user, "another"); err != nil || read().ExternalTools {
+		t.Fatal("policy followed the account change", err)
+	}
+	if err := setAssignedTools(dir, user, "another", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveScopedLogin(dir, user, "fixture-password", true, "aaaaaaaa-bbbb-4ccc-8ddd-000000000002", dir, "another"); err != nil || read().ExternalTools {
+		t.Fatal("policy followed the chat change", err)
+	}
+}
+
+func TestAssignedWorkspaceToolsRequiresIsolatedRuntime(t *testing.T) {
+	dir := t.TempDir()
+	const user, account = "workspace-member", "workspace-account"
+	const thread = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001"
+	if err := saveLogin(dir, "owner", "fixture-password"); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveScopedLogin(dir, user, "fixture-password", true, thread, dir, account); err != nil {
+		t.Fatal(err)
+	}
+	if err := setAssignedWorkspaceTools(dir, user, account, true); err == nil {
+		t.Fatal("workspace tools enabled without an isolated runtime")
+	}
+	if err := setAssignedTools(dir, user, account, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := setAssignedWorkspaceTools(dir, user, "other-account", true); err == nil {
+		t.Fatal("workspace tools enabled for another account")
+	}
+	if err := setAssignedWorkspaceTools(dir, user, account, true); err != nil {
+		t.Fatal(err)
+	}
+	read := func() loginRecord {
+		t.Helper()
+		row, err := readAssignedLogin(filepath.Join(dir, "assigned-members", filepath.Base(memberLoginPath(dir, user))), user)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+	if row := read(); !row.WorkspaceTools || row.Thread != thread || row.Workspace != dir || row.Account != account {
+		t.Fatal("incorrect workspace assignment")
+	}
+	if err := saveWebLogin(dir, user, "new-fixture-password", true); err != nil || !read().WorkspaceTools {
+		t.Fatal("password reset lost the same workspace grant", err)
+	}
+	if err := setAssignedTools(dir, user, account, false); err != nil || read().WorkspaceTools {
+		t.Fatal("workspace tools survived revocation of the isolated runtime", err)
+	}
+}

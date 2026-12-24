@@ -28,7 +28,21 @@ func webMemberRuntimeHome(c config.Config, account string) string {
 }
 
 func prepareWebMemberHome(c config.Config, account string) (string, error) {
+	return prepareMemberHome(c, account, "")
+}
+
+func memberToolsHome(c config.Config, account, principal string) string {
+	return filepath.Join(c.StateDir(), "web", "member-tools", account+"-"+principal)
+}
+
+func prepareMemberHome(c config.Config, account, toolMember string) (string, error) {
 	home := webMemberRuntimeHome(c, account)
+	if toolMember != "" {
+		if !webMemberID.MatchString(toolMember) || account == "default" || !config.Nickname.MatchString(account) {
+			return "", errWebMemberPermissions
+		}
+		home = memberToolsHome(c, account, toolMember)
+	}
 	shared := config.Expand(c.Runtime.SharedCodexHome)
 	login := shared
 	if account != "default" {
@@ -172,6 +186,9 @@ func (w *WebChat) memberThreadArgs(ctx context.Context, c *webConnection, member
 	}
 	cwd := filepath.Join(w.c.StateDir(), "web", "member-work", member)
 	grant := assignedProject(ctx)
+	if c.toolMember != grant.toolMember() {
+		return errWebMemberPermissions
+	}
 	if grant != nil {
 		if member != grant.principal || args["threadId"] != grant.Thread || c.account != grant.executionAccount() {
 			return errWebMemberPermissions
@@ -180,6 +197,8 @@ func (w *WebChat) memberThreadArgs(ctx context.Context, c *webConnection, member
 	} else if err := os.MkdirAll(cwd, 0700); err != nil {
 		return err
 	}
+	tools := c.toolMember != ""
+	workspaceTools := grant != nil && grant.WorkspaceTools
 	// Thread-level overrides keep the official member runtime from inheriting
 	// the owner's tools, hooks or instructions.
 	var settings struct {
@@ -187,6 +206,7 @@ func (w *WebChat) memberThreadArgs(ctx context.Context, c *webConnection, member
 			MCP map[string]json.RawMessage `json:"mcp_servers"`
 		}
 		Layers []struct {
+			Name   struct{ Type, File string }
 			Config struct {
 				MCP map[string]json.RawMessage `json:"mcp_servers"`
 			}
@@ -201,13 +221,38 @@ func (w *WebChat) memberThreadArgs(ctx context.Context, c *webConnection, member
 			disabled[name] = map[string]bool{"enabled": false}
 		}
 	}
+	// Only an operator-managed MCP server from the isolated tool home is
+	// eligible. Project or host configuration cannot add a local command.
+	var home string
 	disable(settings.Config.MCP)
+	if tools {
+		var err error
+		home, err = filepath.EvalSymlinks(memberToolsHome(w.c, c.account, c.toolMember))
+		if err != nil {
+			return errWebMemberPermissions
+		}
+		for _, layer := range settings.Layers {
+			if layer.Name.Type == "user" && layer.Name.File == filepath.Join(home, "config.toml") {
+				for name := range layer.Config.MCP {
+					delete(disabled, name)
+				}
+			}
+		}
+	}
 	for _, layer := range settings.Layers {
-		disable(layer.Config.MCP)
+		if !tools || layer.Name.Type != "user" || layer.Name.File != filepath.Join(home, "config.toml") {
+			disable(layer.Config.MCP)
+		}
 	}
 	fs := map[string]string{":minimal": "read", cwd: "read"}
 	if grant != nil {
 		fs = grant.filesystem(webUploadDirectory(w.c, grant.Thread))
+	}
+	search := "disabled"
+	if tools {
+		search = "live"
+		fs[filepath.Join(home, "skills")] = "read"
+		fs[filepath.Join(home, "plugins", "cache")] = "read"
 	}
 	args["cwd"], args["permissions"], args["approvalPolicy"] = cwd, webMemberProfile, "never"
 	args["config"] = map[string]any{
@@ -216,20 +261,20 @@ func (w *WebChat) memberThreadArgs(ctx context.Context, c *webConnection, member
 		"default_permissions":         webMemberProfile,
 		"project_doc_max_bytes":       0,
 		"include_environment_context": false,
-		"web_search":                  "disabled",
+		"web_search":                  search,
 		"shell_environment_policy":    map[string]any{"inherit": "none", "set": map[string]string{"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"}},
-		"skills":                      map[string]bool{"include_instructions": false},
+		"skills":                      map[string]bool{"include_instructions": tools},
 		"mcp_servers":                 disabled,
 		"features": map[string]bool{
-			"apps": false, "plugins": false, "computer_use": false, "hooks": false, "goals": false,
+			"apps": tools, "plugins": tools, "computer_use": false, "hooks": false, "goals": false,
 			"shell_tool": grant != nil, "unified_exec": grant != nil, "view_image": false,
 			"multi_agent": false, "multi_agent_v2": false, "memories": false,
-			"code_mode": false, "code_mode_host": false, "request_permissions_tool": false,
+			"code_mode": workspaceTools, "code_mode_host": workspaceTools, "request_permissions_tool": false,
 		},
 		"permissions": map[string]any{
 			webMemberProfile: map[string]any{
 				"filesystem": fs,
-				"network":    map[string]bool{"enabled": false},
+				"network":    map[string]bool{"enabled": tools},
 			},
 		},
 	}
