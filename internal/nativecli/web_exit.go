@@ -18,6 +18,12 @@ func (w *WebChat) exitWebThread(ctx context.Context, r Request, p webParams) (an
 	if !w.webOnly {
 		return nil, errors.New("채팅 종료는 웹 전용 실행에서 사용할 수 있습니다.")
 	}
+	return w.exitThread(ctx, r, p, nil)
+}
+
+// A non-nil target restricts the entire operation to the web child and
+// turn captured at confirmation. Never fall back to an external owner.
+func (w *WebChat) exitThread(ctx context.Context, r Request, p webParams, target *webQuitTarget) (any, error) {
 	unlock, err := lockChatMutation(ctx, w.c, p.Thread)
 	if err != nil {
 		return nil, err
@@ -32,10 +38,13 @@ func (w *WebChat) exitWebThread(ctx context.Context, r Request, p webParams) (an
 	if err != nil {
 		return nil, err
 	}
-	allowExternal := member == "" && (p.Principal == "" || p.Principal == webPrimaryUser)
+	allowExternal := target == nil && member == "" && (p.Principal == "" || p.Principal == webPrimaryUser)
 	home := config.Expand(w.c.Runtime.SharedCodexHome)
 	pids, err := webHandoffWriters(ctx, home, p.Thread)
 	if err != nil || len(pids) > 1 {
+		return nil, errWebExitOwner
+	}
+	if target != nil && (len(pids) != 1 || pids[0] != target.pid) {
 		return nil, errWebExitOwner
 	}
 	var owner *webInputOwner
@@ -50,6 +59,17 @@ func (w *WebChat) exitWebThread(ctx context.Context, r Request, p webParams) (an
 			return nil, errWebExitOwner
 		}
 		defer owner.release()
+		if target != nil {
+			if owner.web == nil || owner.web.generation != target.generation {
+				return nil, errWebExitOwner
+			}
+			current, err := webQuitState(ctx, owner.web, p.Thread)
+			// The same turn may have finished naturally during confirmation.
+			// A new turn (including one already completed) is never covered.
+			if err != nil || current.latest != target.latest || (current.active && !target.active) {
+				return nil, errWebExitOwner
+			}
+		}
 		if err := w.verifyMemberWriter(p.Thread, owner); err != nil {
 			return nil, err
 		}

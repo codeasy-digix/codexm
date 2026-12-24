@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
-import { call } from "../../client/data";
+import { call, method } from "../../client/data";
 import { remaining } from "../contracts/types";
 
-export function Accounts({ accounts }: { accounts: any[] }) {
+export function Accounts({ accounts, online = true }: { accounts: any[]; online?: boolean }) {
   const [name, setName] = useState(""), [mode, setMode] = useState("device");
   const [login, setLogin] = useState<any>(null), [busy, setBusy] = useState(false);
   const [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [usage, setUsage] = useState<Record<string, any>>({});
+  const [applying, setApplying] = useState("");
+  const [bulk, setBulk] = useState<{ account: string; error?: string; message?: string }>();
   const lastStatus = useRef("");
   const pending = login?.status === "pending" || login?.status === "verifying";
   useEffect(() => {
@@ -47,6 +49,20 @@ export function Accounts({ accounts }: { accounts: any[] }) {
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   }
+  async function applyIdle(account: string) {
+    if (!online || busy || pending || !confirm(
+      `작업 중이 아닌 기존 채팅의 실행 계정을 ${account}(으)로 일괄 변경할까요?\n\n보관한 채팅도 포함합니다. 진행 중이거나 상태가 불명확한 채팅은 건너뜁니다. 기본 계정, 모델 설정, 회원 설정과 대기 입력은 유지합니다.`
+    )) return;
+    setBusy(true); setApplying(account); setBulk(undefined); setError(""); setNotice("");
+    try {
+      const { applied, running, unknown } = await method<{ applied: number; running: number; unknown: number }>(
+        "codexm.applyIdleAccount", [account],
+      );
+      setBulk({ account, message: `${applied}개 적용 · 작업 중 ${running}개 제외 · 상태 미확인 ${unknown}개 제외` });
+    } catch (reason) {
+      setBulk({ account, error: (reason as Error).message });
+    } finally { setApplying(""); setBusy(false); }
+  }
   return <main className="account-page"><h1>계정 관리</h1>
     <p>계정 추가·재로그인·기본 계정 지정·등록 해제를 관리합니다.</p>
     {error && <p role="alert" className="error">{error}</p>}{notice && <p role="status">{notice}</p>}
@@ -71,8 +87,14 @@ export function Accounts({ accounts }: { accounts: any[] }) {
         <button disabled={busy} onClick={async () => { setBusy(true); setError(""); try { const result = await call("accounts.refresh", { account: a.name }); setUsage(v => ({ ...v, [a.name]: result })); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}>사용량 확인</button>
         <button disabled={busy || pending} onClick={() => { setName(a.name); void start(a.name); }}>재로그인</button>
         <button disabled={busy || pending || a.default} onClick={() => void manage("accounts.setDefault", a.name)}>기본 계정으로 지정</button>
+        <button type="button" disabled={!online || busy || pending} onClick={() => void applyIdle(a.name)}>
+          {applying === a.name ? "대기 중인 채팅 확인 중…" : "이 계정으로 일괄 변경"}
+        </button>
         <button disabled={busy || pending} onClick={() => void manage("accounts.remove", a.name)}>등록 해제</button>
       </div>
+      {bulk?.account === a.name && (bulk?.error
+        ? <p role="alert" className="inline-error">{bulk.error}</p>
+        : <p role="status">{bulk?.message}</p>)}
       {usage[a.name] && <p>{usage[a.name].email || ""} {usage[a.name].plan || ""} · 5h {remaining(usage[a.name].rateLimits?.primary)} · week {remaining(usage[a.name].rateLimits?.secondary)} {usage[a.name].error}</p>}
     </section>)}
     <p>등록 해제는 파일 삭제가 아닙니다. 같은 닉네임으로 로그인하면 다시 등록할 수 있습니다.</p>

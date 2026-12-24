@@ -61,6 +61,20 @@ Rust target과 해당 플랫폼 linker도 필요하다.
 선택하고 다른 계정의 GUI/서버 설정을 복사하지 않는다. 실행 중 worker와 GUI를
 설치 과정에서 강제 재시작하지 않는다. 서비스 실행 버전은 새 CLI 설치와 별도로 확인한다.
 
+웹의 **설정 → 연결 관리**를 배포할 때에는 같은 소스의 Meteor 번들과 Go 웹 브리지를 함께
+갱신한다. 관리자 전용 `web.codexmQuitPreview`와 `web.codexmQuit`가 양쪽 메서드 목록에서
+일치해야 한다. 미리보기는 기존 웹 자식 서버의 열린 채팅만 확인한다. 확인은 같은 브라우저에서
+1분간 한 번 유효하다. 실행할 때 같은 서버와 작업을 다시 확인하고 공식 인터럽트와
+`thread/unsubscribe` 후 쓰기 잠금 해제를 검증한다. 확인되지 않은 종료 요청은 자동 재시도하지 않는다.
+이 동작은 웹 서비스와 해당 서비스의 자동 시작 설정을 유지한다. 운영 연결을 끊지 않고 검증하려면
+격리된 공식 런타임의 `TestWebQuit` 테스트와 웹의 `connection settings` 브라우저 테스트를 사용한다.
+
+계정 일괄 변경은 관리자 전용 Meteor 메서드 `codexm.applyIdleAccount`와 브리지 내부 조회
+`web.accountExclusions`가 함께 필요하다. 웹과 브리지를 같은 빌드로 배포한다. 실행 연결을 새로 만들지 않고
+작업 상태를 확인한 뒤 웹 상태 디렉터리의 `chat-idle-accounts/<principal>.json`에 채팅별 선택을 한 번에 저장한다.
+서비스를 옮길 때 이 파일을 `chat-settings-v1`, `chat-defaults`와 함께 보존한다.
+격리 시험은 `TestWebAccountExclusions`와 `idle account button`을 사용한다.
+
 ## 과거 설치 정리
 
 구형 account 실행 파일·Python archive/sync helper·`.codex_rc`는 퇴역했다. 실제 인증

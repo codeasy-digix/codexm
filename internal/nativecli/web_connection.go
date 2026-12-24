@@ -119,11 +119,9 @@ func (w *WebChat) chatConnection(ctx context.Context, account string, member boo
 			args = append(args, "-c", marketplace)
 		}
 	}
-	if w.webOnly {
-		// A web-owned thread can unload as soon as its final subscriber leaves.
-		// The handoff still waits for the native writer lock to be released.
-		args = append(args, "-c", "thread_unload_delay_secs=0")
-	}
+	// Both web modes can explicitly release a chat by unsubscribing.
+	// Always verify the actual writer release after the last subscriber leaves.
+	args = append(args, "-c", "thread_unload_delay_secs=0")
 	cmd := exec.Command(r.Binary, append(args, "app-server", "--listen", "stdio://")...)
 	// A foreground web launch can inherit the desktop's originator. Let the
 	// app-server use its initialized CodexM identity for new web chats.

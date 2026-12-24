@@ -35,6 +35,53 @@ async function openFixture(page: Page, address = url!) {
   await page.goto(address);
 }
 
+test("connection settings confirm CodexM quit and keep the paused queue and web app available", async ({ page }) => {
+  test.setTimeout(100_000);
+  await openFixture(page);
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  await button("새 채팅").click();
+  await button("채팅 만들기").click();
+  await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
+  const address = page.url();
+  const input = page.getByRole("textbox", { name: "메시지", exact: true });
+  await input.fill("GUI_FIXTURE_ACTIVE_BROWSER_QUIT");
+  await button("즉시 실행").click();
+  await expect(button("현재 턴 중지")).toBeEnabled();
+  await input.fill("WEB_QUIT_KEEP_QUEUED");
+  await button("큐에 추가").click();
+  await expect(page.locator(".queue-entry")).toContainText("WEB_QUIT_KEEP_QUEUED");
+  await expect(page.locator(".sidebar .brand").getByRole("button", { name: /종료/ })).toHaveCount(0);
+  await button("설정").click();
+  await button("연결 관리").click();
+  await expect(button("GUI 종료")).toHaveCount(process.platform === "darwin" ? 1 : 0);
+  await button("CodexM 종료").click();
+  const dialog = page.getByRole("dialog", { name: "CodexM 전체 연결 해제" });
+  await expect(dialog).toContainText("진행 중인 작업 1개");
+  await expect(button("취소")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "설정", exact: true }).getByRole("button", { name: "닫기" }).click();
+  await expect(button("현재 턴 중지")).toBeEnabled();
+  await button("설정").click();
+  await button("연결 관리").click();
+  await button("CodexM 종료").click();
+  await button("CodexM 전체 연결 해제").click();
+  await expect(page.getByRole("status").filter({ hasText: "채팅 연결 1개를 해제했습니다" })).toBeVisible();
+  await expect(page).toHaveURL(address);
+  await expect(page.locator(".queue-pause-status")).toBeVisible();
+  await page.locator(".queue-preview > summary").click();
+  await expect(button("전체 대기열 재개")).toBeEnabled();
+  await expect(page.locator(".queue-entry")).toContainText("WEB_QUIT_KEEP_QUEUED");
+  await page.setViewportSize({ width: 375, height: 667 });
+  await button("메뉴 열기").click();
+  await button("설정").click();
+  await button("연결 관리").click();
+  const panel = page.locator(".settings-connections");
+  expect(await panel.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await button("CodexM 종료").click();
+  await expect(dialog).toContainText("해제할 CodexM 연결이 없습니다");
+  await expect(button("CodexM 전체 연결 해제")).toBeDisabled();
+});
+
 test("the mobile copy button puts the full Markdown export on the clipboard", async ({ browser }, testInfo) => {
   const { thread } = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
   const context = await browser.newContext(devices["iPhone 15"]);
@@ -1255,8 +1302,7 @@ test("an account change only takes effect when a chat input is submitted", async
   const account = page.getByRole("combobox", { name: "이번에 사용할 계정" });
   await expect(account).toHaveValue("first-browser-login");
   await expect(account.locator("option:checked .turn-option-default")).toHaveText("Default");
-  const quit = page.locator(".sidebar .brand").getByRole("button", { name: "GUI 종료", exact: true });
-  await expect(quit).toHaveCount(process.platform === "darwin" ? 1 : 0);
+  await expect(page.locator(".sidebar .brand").getByRole("button", { name: /종료/ })).toHaveCount(0);
   await page.getByRole("button", { name: "새 채팅", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("이 머신의 작업 폴더").fill(config.home);
@@ -1856,4 +1902,48 @@ test("sidebar searches titles before ten recent exchanges and downloads the enti
   expect(source).toContain("**구조화된 응답**");
   expect(source).toContain("첨부 파일");
   expect(source).not.toContain("commandExecution");
+});
+
+test("idle account button updates another browser without changing a running chat or native default", async ({ page, browser }) => {
+  test.setTimeout(120_000);
+  const config = JSON.parse(readFileSync(join(fixture!, "fixture.json"), "utf8"));
+  const other = await browser.newPage();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const account = (p: Page) => p.getByRole("combobox", { name: "이번에 사용할 계정", exact: true });
+  const first = "first-browser-login", second = "second-browser-login";
+  try {
+    await openFixture(other, url! + "/chat/" + config.thread);
+    await expect(account(other)).toBeEnabled();
+    await account(other).selectOption(first);
+    await expect(account(other)).toHaveValue(first);
+    await openFixture(page);
+    await button("새 채팅").click();
+    await page.getByLabel("채팅을 시작할 계정").selectOption(first);
+    await button("채팅 만들기").click();
+    await expect(page).toHaveURL(/\/chat\/[a-f0-9-]+$/);
+    await page.getByRole("textbox", { name: "메시지", exact: true }).fill("GUI_FIXTURE_ACTIVE_IDLE_ACCOUNT");
+    await button("즉시 실행").click();
+    await expect(button("현재 턴 중지")).toBeEnabled();
+    await button("설정").click();
+    const modal = page.getByRole("dialog", { name: "설정", exact: true });
+    await modal.getByRole("button", { name: "계정 관리", exact: true }).click();
+    const row = (name: string) => modal.getByRole("region", { name: name + " 계정", exact: true });
+    const apply = row(second).getByRole("button", { name: "이 계정으로 일괄 변경" });
+    page.once("dialog", d => d.dismiss());
+    await apply.click();
+    await expect(account(other)).toHaveValue(first);
+    page.once("dialog", d => d.accept());
+    await apply.click();
+    await expect(row(second)).toContainText(/[1-9]\d*개 적용 · 작업 중 [1-9]\d*개 제외/, { timeout: 35_000 });
+    await expect(row(first).getByRole("button", { name: "기본 계정으로 지정" })).toBeDisabled();
+    await expect(account(other)).toHaveValue(second);
+    await modal.getByRole("button", { name: "닫기" }).click();
+    await expect(account(page)).toHaveValue(first);
+    await expect(button("현재 턴 중지")).toBeEnabled();
+    await button("현재 턴 중지").click();
+    await other.reload();
+    await expect(account(other)).toHaveValue(second);
+    await account(other).selectOption(first);
+    await expect(account(other)).toHaveValue(first);
+  } finally { await other.close(); }
 });

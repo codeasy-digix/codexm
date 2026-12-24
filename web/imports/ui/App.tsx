@@ -12,7 +12,6 @@ import { ChatCommandDialog } from "./ChatCommandDialog";
 import { ChatFiles, useChatFiles } from "./ChatFiles";
 import { ChatRequest } from "./ChatRequest";
 import { Composer } from "./Composer";
-import { GUIQuitDialog } from "./GUIQuitDialog";
 import { HeaderPicker } from "./HeaderPicker";
 import { HostUsage } from "./HostUsage";
 import { Modal } from "./Modal";
@@ -33,7 +32,7 @@ import type { TerminalLocation } from "./TerminalPanel";
 import "./styles/native.css";
 import "./styles/workspace.css";
 
-type Dialog = {kind:"new"|"project"|"settings"|"gui-quit"}|{kind:"move"|"archive"|"delete"|"files";chat:ChatThread}
+type Dialog = {kind:"new"|"project"|"settings"}|{kind:"move"|"archive"|"delete"|"files";chat:ChatThread}
   | {kind:"command"; command:ChatCommand | "fork"; chat:ChatThread; account:string};
 type Section = "chats"|"pinned"|"archived";
 type DockedTerminal = { location: TerminalLocation; visible: boolean };
@@ -416,8 +415,6 @@ export function App() {
     <aside id="chat-sidebar" className={`sidebar ${sidebarOpen?"is-open":""}`} aria-label="탐색" inert={!sidebarOpen}>
       <div className="brand">
         <span className="brand-icon">C</span><strong>CodexM</strong>
-        {catalog?.guiQuitAvailable && <button className="gui-quit-button" type="button" disabled={!access.online}
-          onClick={() => { setSidebar(false); openDialog({ kind: "gui-quit" }); }}>GUI 종료</button>}
         <span>이 머신</span>
         <button className="mobile-close" aria-label="메뉴 닫기" onClick={()=>setSidebar(false)}>×</button>
       </div>
@@ -640,12 +637,14 @@ export function App() {
       : dialog?.kind === "files" ? dialog.chat.id === selected?.id && <ChatFiles
       key={dialog.chat.id} thread={dialog.chat.id} files={fileState.files} loading={fileState.loading}
       error={fileState.error} onRegistered={access.admin ? fileState.registered : undefined} onClose={() => setDialog(null)} />
-      : dialog?.kind === "gui-quit" ? <GUIQuitDialog onClose={() => setDialog(null)} onStopped={() => {
-      setDialog(null);
-      setNotice("Codex GUI를 종료했습니다. 채팅과 계정을 선택해 작업을 이어갈 수 있습니다.");
-      void chatState.refresh();
-      void catalogState.refresh();
-    }} /> : dialog?.kind === "settings" ? <WorkspaceSettings assigned={!!assigned} admin={access.admin} theme={theme} onTheme={setTheme}
+      : dialog?.kind === "settings" ? <WorkspaceSettings assigned={!!assigned} admin={access.admin} theme={theme} onTheme={setTheme}
+      online={access.online} guiQuitAvailable={!!catalog?.guiQuitAvailable} onStopped={(message, incomplete) => {
+        setDialog(null);
+        setNotice(incomplete ? "" : message);
+        setError(incomplete ? message : "");
+        void chatState.refresh();
+        void catalogState.refresh();
+      }}
       thread={selected?.id} accounts={accounts} onClose={() => setDialog(null)}
       chatDefaults={{ values: defaults, available: access.online && defaultsLoaded, error: data.chatDefaultsError, defaultLabel }}
       shortcuts={{

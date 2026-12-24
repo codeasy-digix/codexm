@@ -12,8 +12,8 @@ test.skip(!url || !fixture || !binary || !credentials || process.env.CODEXM_WEB_
 
 function call(page: Page, method: string, params: Record<string, unknown> = {}) {
   return page.evaluate(({ method, params }) => new Promise<{ code?: string; reason?: string; result?: any }>(resolve => {
-    const direct = ["codexm.cachedHistory", "codexm.prefetchHistory", "codexm.applyChatDefaults"].includes(method);
-    const request = direct ? [params] : [method, params, crypto.randomUUID()];
+    const direct = ["codexm.cachedHistory", "codexm.prefetchHistory", "codexm.applyChatDefaults", "codexm.applyIdleAccount"].includes(method);
+    const request = direct ? [method === "codexm.applyIdleAccount" ? params.account : params] : [method, params, crypto.randomUUID()];
     (window as any).Meteor.apply(direct ? method : "codexm.call", request,
       { noRetry: true }, (error: any, result: any) => resolve({ code: error?.error, reason: error?.reason, result }));
   }), { method, params });
@@ -30,6 +30,22 @@ async function create(page: Page, prompt: string) {
   await expect(page.getByRole("heading", { name: "작업을 확인했습니다" })).toBeVisible();
   return id;
 }
+
+test("a member cannot release other chats or apply an account to idle chats", async ({ page }) => {
+  const data = JSON.parse(readFileSync(credentials!, "utf8")).member;
+  const login = await page.request.post(url + "/auth/login", { headers: { Origin: url! }, data });
+  expect(login.status()).toBe(200);
+  await page.goto(url!);
+  await page.getByRole("button", { name: "설정", exact: true }).click();
+  const modal = page.getByRole("dialog", { name: "설정", exact: true });
+  await expect(modal).toBeVisible();
+  await expect(modal.getByRole("button", { name: /연결 관리|계정 관리/ })).toHaveCount(0);
+  for (const method of ["web.guiQuitPreview", "web.codexmQuitPreview", "web.codexmQuit"]) {
+    expect((await call(page, method, { web_principal: "owner" })).code).toBe("forbidden");
+  }
+  expect((await call(page, "web.accountExclusions")).code).toBe("unsupported");
+  expect((await call(page, "codexm.applyIdleAccount", { account: "first-browser-login" })).code).toBe("forbidden");
+});
 
 test("separate logins can use only their own web chats, including cached data and files", async ({ browser }) => {
   test.setTimeout(90_000);
@@ -67,7 +83,8 @@ test("separate logins can use only their own web chats, including cached data an
     const recorded = JSON.parse(readFileSync(join(data.state, "ownership-v1", "legacy.json"), "utf8"));
     expect(recorded).not.toContain(native);
     expect(recorded).not.toContain(orphan);
-    expect((await call(owner, "web.thread", { thread_id: native })).result?.id).toBe(native);
+    const opened = await call(owner, "web.thread", { thread_id: native });
+    expect(opened.result?.id, opened.reason || opened.code).toBe(native);
     expect((await call(owner, "web.history", { thread_id: native })).result?.thread.id).toBe(native);
     expect((await call(owner, "web.thread", { thread_id: orphan })).code).toBe("chat_not_found");
     expect((await call(member, "web.thread", { thread_id: native })).code).toBe("chat_not_found");
@@ -121,6 +138,7 @@ test("separate logins can use only their own web chats, including cached data an
         .toHaveAttribute("aria-pressed", page === owner ? "true" : "false");
       await page.getByRole("button", { name: "설정", exact: true }).click();
       const dialog = page.getByRole("dialog");
+      await expect(dialog.getByRole("button", { name: "연결 관리", exact: true })).toHaveCount(page === owner ? 1 : 0);
       await dialog.getByRole("navigation").getByRole("button", { name: "전체 채팅", exact: true }).click();
       await expect(dialog.getByRole("combobox", { name: "계정", exact: true })).toHaveCount(page === owner ? 1 : 0);
       await expect(dialog.getByRole("combobox", { name: "Fast 모드", exact: true })).toHaveValue("");

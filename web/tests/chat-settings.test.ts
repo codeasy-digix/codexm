@@ -5,7 +5,40 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { effectiveChatSettings, parseChatSettingsPatch, updateChatSettings } from "../imports/contracts/chat-settings";
 import { inheritTurnSelection, resolveTurnSelection, type ChatModel, type ChatThread } from "../imports/contracts/web";
-import { readChatDefaults, readThreadSettings, saveChatDefaults, saveThreadSettings } from "../server/chat-defaults";
+import { readChatDefaults, readThreadSettings, saveChatDefaults, saveIdleAccounts, saveThreadSettings } from "../server/chat-defaults";
+
+test("idle account changes are scoped, survive reads and yield to later personal edits or bulk resets", () => {
+  const dir = mkdtempSync(join(tmpdir(), "codexm-idle-settings-"));
+  const ids = Array.from({ length: 1500 }, (_, n) => "00000000-0000-4000-8000-" + String(n).padStart(12, "0"));
+  const [first, second, busy, future] = ids;
+  const view = (id: string) => effectiveChatSettings(readChatDefaults(dir, "owner"), readThreadSettings(dir, "owner", id));
+  try {
+    const defaults = saveChatDefaults(dir, "owner", { account: "global", effort: "high" });
+    saveThreadSettings(dir, "owner", first, { patch: { account: "old", model: "alpha", fast: true } });
+    saveThreadSettings(dir, "owner", busy, { patch: { account: "running" } });
+    saveIdleAccounts(dir, "owner", [first, second, ...ids.slice(4)], "beta");
+    assert.deepEqual(readChatDefaults(dir, "owner"), defaults);
+    assert.deepEqual(view(first), { account: "beta", model: "alpha", effort: "high", fast: true });
+    assert.equal(view(busy).account, "running");
+    assert.equal(view(future).account, "global");
+    assert.equal(view(ids.at(-1)!).account, "beta");
+    assert.deepEqual(readThreadSettings(dir, "member", first), {});
+    saveThreadSettings(dir, "owner", second, { legacy: { account: { value: "old-browser", revision: 1 } } });
+    assert.equal(view(second).account, "beta");
+    saveThreadSettings(dir, "owner", first, { patch: { account: "individual" } });
+    saveThreadSettings(dir, "owner", first, { patch: { effort: "max" } });
+    saveIdleAccounts(dir, "owner", [second], "gamma");
+    assert.equal(view(first).account, "individual");
+    assert.equal(view(second).account, "gamma");
+    saveIdleAccounts(dir, "owner", [first], "new");
+    assert.deepEqual(view(first), { account: "new", model: "alpha", effort: "max", fast: true });
+    saveChatDefaults(dir, "owner", { account: "reset" });
+    assert.equal(view(first).account, "reset");
+    assert.equal(view(second).account, "reset");
+    assert.throws(() => saveIdleAccounts(dir, "owner", [first, "../bad-id"], "other"));
+    assert.equal(view(first).account, "reset");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test("saved chat settings merge fields for one login and chat and respect bulk resets", () => {
   const dir = mkdtempSync(join(tmpdir(), "codexm-chat-settings-"));

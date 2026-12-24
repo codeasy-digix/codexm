@@ -11,6 +11,15 @@ const rows = ids.map((id, index) => ({
     pinned: index < 2, archived: index === 2 },
 }));
 
+test("idle account targets include other pages and archives but only for a registered account and owner", async () => {
+  const cache = new ChatCatalogCache(new CacheDatabase("/nonexistent-codexm-fixture"), async cursor => ({
+    revision: "all", meta: { ...meta, accounts: [{ name: "work", default: true }] },
+    rows: cursor ? rows.slice(1) : rows.slice(0, 1), nextCursor: cursor ? undefined : "next",
+  }));
+  assert.deepEqual(await cache.accountTargets("work", id => id !== ids[1]), [ids[0], ids[2]]);
+  await assert.rejects(cache.accountTargets("removed", () => true));
+});
+
 test("matching cached pages stay available and consistent during an incomplete refresh", async () => {
   const requests: string[] = [];
   let nextPage: (() => void) | undefined;

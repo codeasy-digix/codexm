@@ -33,6 +33,7 @@ var WebMethods = []Method{
 	{"web.delete", true, false}, {"web.projectCreate", true, false},
 	{"web.pending", false, false}, {"web.respond", true, false},
 	{"web.guiQuitPreview", false, false}, {"web.guiQuit", true, false},
+	{"web.codexmQuitPreview", false, false}, {"web.codexmQuit", true, false},
 	{"web.guiRelayStatus", false, false},
 	{"web.completions", false, false},
 	{"web.historyVersion", false, false},
@@ -40,6 +41,7 @@ var WebMethods = []Method{
 	{"web.historyPage", false, false},
 	{"web.dispatchQueued", false, false},
 	{"web.catalogIndex", false, false},
+	{"web.accountExclusions", false, false},
 	{"web.legacyThreads", false, false},
 	{"web.directories", false, false},
 	{"web.skills", false, false},
@@ -146,6 +148,7 @@ type WebChat struct {
 	writers       webWriterMonitor
 	usageCache    webUsageCache
 	guiQuit       webGUIQuit
+	quitTickets   map[string]webQuitTicket
 	identifyGUI   func(context.Context, int) (guiOwner, error)
 	displayGUI    processIdentity // Last verified GUI for read-only history polling.
 	guiTransfers  map[string]bool
@@ -359,6 +362,11 @@ func (w *WebChat) dispatch(ctx context.Context, r Request, p webParams) (any, er
 		return webDirectories(p.Cwd)
 	case "web.activity":
 		return w.activity(p.Thread, p.Account), nil
+	case "web.accountExclusions":
+		if p.Principal != webPrimaryUser || r.Owner == "" {
+			return nil, errWebMemberPermissions
+		}
+		return w.accountExclusions(ctx)
 	case "web.thread":
 		return w.thread(ctx, p.Thread)
 	case "web.usage":
@@ -372,6 +380,14 @@ func (w *WebChat) dispatch(ctx context.Context, r Request, p webParams) (any, er
 	case "web.guiQuit":
 		err := w.guiQuit.quit(ctx, r.Owner, p.Confirmation, findWebDesktop, stopWebDesktop)
 		return err == nil, err
+	case "web.codexmQuitPreview", "web.codexmQuit":
+		if p.Principal != webPrimaryUser || r.Owner == "" {
+			return nil, errWebMemberPermissions
+		}
+		if r.Method == "web.codexmQuitPreview" {
+			return w.previewWebQuit(ctx, r.Owner)
+		}
+		return w.quitWebChats(ctx, r, p.Confirmation)
 	case "web.guiRelayStatus":
 		return webGUIRelayStatus(w.c, r.Owner, p.Thread, p.Request)
 	case "web.completions":

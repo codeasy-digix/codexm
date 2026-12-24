@@ -21,7 +21,7 @@ import { LocalTerminal } from "./local-terminal";
 import { WebChatOwnership, assignedChatMethods, webMemberMethods, webThreadMethods } from "./ownership";
 import { bridgeContract, chatIdFromPath, chatTitle, type ChatThread } from "../imports/contracts/web";
 import { emptyChatSettings, parseChatSettings, parseChatSettingsPatch, type ChatSettings } from "../imports/contracts/chat-settings";
-import { readChatDefaults, readThreadSettings, saveChatDefaults, saveThreadSettings } from "./chat-defaults";
+import { readChatDefaults, readThreadSettings, saveChatDefaults, saveIdleAccounts, saveThreadSettings } from "./chat-defaults";
 import { isMemberParticipant, memberColorPattern, memberPrincipalPattern, readLegacyMemberAuthors,
   readMemberColors, saveMemberColor } from "./member-appearance";
 import { answerPDF, maxAnswerBytes } from "./answer-pdf";
@@ -71,9 +71,9 @@ const chatSettingsChanges = new EventEmitter().setMaxListeners(0);
 const memberColorChanges = new EventEmitter().setMaxListeners(0);
 const methods = new Map<string, { mutation: boolean; model: boolean }>();
 const internalMethods = new Set(["web.completions", "web.historyVersion", "web.historySources", "web.historyPage",
-  "web.dispatchQueued", "web.catalogIndex", "web.legacyThreads", "web.artifact", "snapshot"]);
+  "web.dispatchQueued", "web.catalogIndex", "web.accountExclusions", "web.legacyThreads", "web.artifact", "snapshot"]);
 const globalWebMethods = new Set(["web.catalog", "web.create", "web.models", "web.usage", "web.usageReset", "web.projectCreate",
-  "web.directories", "web.guiQuitPreview", "web.guiQuit"]);
+  "web.directories", "web.guiQuitPreview", "web.guiQuit", "web.codexmQuitPreview", "web.codexmQuit"]);
 const catalogMutations = new Set(["web.pin", "web.move", "web.archive", "web.delete", "web.projectCreate", "web.rename", "web.fork",
   "accounts.remove", "accounts.setDefault"]);
 // The bridge bounds sign-in attempts. Keep a matching in-memory record so
@@ -369,6 +369,33 @@ Meteor.methods({
     try { values = saveChatDefaults(state!, principal, patch); }
     catch { throw new Meteor.Error("settings_unavailable", "채팅 설정을 저장하지 못했습니다."); }
     chatDefaultsChanges.emit(principal, values);
+  },
+  async "codexm.applyIdleAccount"(account: string) {
+    const connection = this.connection?.id;
+    const { principal, browser } = identity(connection);
+    if (principal !== webAdmin || auth.assignedThread(principal)) throw new Meteor.Error("forbidden");
+    if (!parseChatSettingsPatch({ account })?.account) throw new Meteor.Error("invalid_input");
+    let candidates: string[], excluded: Record<string, string>;
+    try {
+      await ownership.ready();
+      candidates = await catalogCache.accountTargets(account, id => ownership.owns(principal, id));
+      excluded = await bridge.call("web.accountExclusions", { web_principal: principal }, browser);
+    } catch {
+      throw new Meteor.Error("state_unavailable", "등록 계정이나 채팅 상태를 확인하지 못해 변경하지 않았습니다.");
+    }
+    const current = identity(connection);
+    if (current.browser !== browser || current.principal !== principal) throw new Meteor.Error("authentication_required");
+    const targets = new Set(candidates.filter(id => !Object.hasOwn(excluded, id)));
+    try { saveIdleAccounts(state!, principal, [...targets], account); }
+    catch { throw settingsUnavailable(); }
+    // Re-publish just the open subscriptions, including other browsers.
+    for (const key of chatSettingsChanges.eventNames()) {
+      if (typeof key !== "string" || !key.startsWith(principal + ":")) continue;
+      const thread = key.slice(principal.length + 1);
+      if (targets.has(thread)) chatSettingsChanges.emit(key, readThreadSettings(state!, principal, thread));
+    }
+    const running = candidates.filter(id => excluded[id] === "running").length;
+    return { applied: targets.size, running, unknown: candidates.length - targets.size - running };
   },
   async "codexm.saveChatSettings"(thread: string, input: unknown, importing = false) {
     const connection = this.connection?.id;

@@ -71,7 +71,7 @@ test("a web-owned Computer Use request offers only one-time approval and refusal
   await expect(request).toHaveCount(0);
 });
 
-test("the sidebar confirms GUI quit each time and the account dropdown marks the default", async ({ page }) => {
+test("settings confirm GUI quit each time and the account dropdown marks the default", async ({ page }) => {
   await authenticate(page);
   // Use a synthetic preview with an invalid native ticket. This fixture never
   // requests a real GUI shutdown, even if the client shim fails.
@@ -111,8 +111,13 @@ test("the sidebar confirms GUI quit each time and the account dropdown marks the
   await expect(defaultOption).toContainText("Default");
   await expect(account.locator("option:checked")).toHaveText("second-fixture");
   await expect(header).not.toContainText("기본 계정 · first-fixture");
-  const quit = page.locator(".sidebar .brand").getByRole("button", {name: "GUI 종료", exact: true});
+  await expect(page.locator(".sidebar .brand").getByRole("button", {name: /종료/})).toHaveCount(0);
   await expect(header.getByRole("button", {name: "GUI 종료", exact: true})).toHaveCount(0);
+  await page.locator(".sidebar-footer").getByRole("button", {name: "설정"}).click();
+  const settings = page.getByRole("dialog", {name: "설정", exact: true});
+  await settings.getByRole("button", {name: "연결 관리"}).click();
+  await expect(settings.getByRole("button", {name: "CodexM 종료", exact: true})).toBeVisible();
+  const quit = settings.getByRole("button", {name: "GUI 종료", exact: true});
   await quit.click();
   const dialog = page.getByRole("dialog", {name: "Codex GUI 전체 종료"});
   await expect(dialog).toContainText("모든 작업이 중단됩니다");
@@ -794,7 +799,7 @@ for(const viewport of [{width:375,height:667},{width:390,height:844}])test(`mobi
   await expect(page.getByLabel("채팅 목록",{exact:true})).toBeVisible();
   if (process.platform === "darwin") {
     const brand = page.locator(".sidebar .brand");
-    await expect(brand.getByRole("button", {name: "GUI 종료", exact: true})).toBeVisible();
+    await expect(brand.getByRole("button", {name: /종료/})).toHaveCount(0);
     expect(await brand.evaluate(node => node.scrollWidth)).toBeLessThanOrEqual(await brand.evaluate(node => node.clientWidth));
   }
   await page.getByRole("link",{name:/긴 이력 페이지 테스트/}).click();

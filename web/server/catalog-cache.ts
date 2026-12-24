@@ -105,6 +105,15 @@ export class ChatCatalogCache {
     return this.index?.nativeOwners.get(thread);
   }
 
+  async accountTargets(account: string, owns: (id: string) => boolean) {
+    await this.refresh(true);
+    const index = this.index;
+    if (!index || !index.meta.accounts.some(item => item.name === account))
+      throw new Error("등록된 계정을 확인해 주세요.");
+    // Include pinned and archived rows once, independent of the current page.
+    return index.rows.map(row => row.thread.id).filter(owns);
+  }
+
   private hydrate() {
     return this.hydration ??= (async () => {
       const db = this.database.get();
